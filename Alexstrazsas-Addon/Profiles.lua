@@ -1,0 +1,3 @@
+-- Generated locally by the optional profile companion. No credentials belong here.
+local _,L=...
+L.profiles={}
