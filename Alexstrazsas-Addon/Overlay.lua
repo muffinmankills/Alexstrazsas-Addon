@@ -274,6 +274,7 @@ local function makeControls()
     -- The short delay bridges the trip from a label to the button above it.
     local elapsed,away=0,0
     L.watchScript(panel,"OnUpdate","Overlay",function(self,dt)
+        if L.editMode then return end
         elapsed=elapsed+dt
         if elapsed<.04 then return end
         local shown=button:IsShown()
@@ -305,7 +306,7 @@ local function create()
     panel.cells={}
     makeControls()
     panel:SetScript("OnDragStart",function(self)
-        if not L.options.hud.locked then self.dragging=true self:StartMoving() end
+        if L.editMode or not L.options.hud.locked then self.dragging=true self:StartMoving() end
     end)
     panel:SetScript("OnDragStop",function(self)
         if not self.dragging then return end
@@ -372,11 +373,15 @@ local function columns(widths,ratio)
 end
 local function draw()
     local o=L.options.hud
-    if not o.enabled or inside() then hide() return end
+    if not o.enabled or (not L.editMode and inside()) then hide() return end
     if panel.dragging then return end
-    local queues=o.queues and L.overlayQueues() or {}
-    if #queues>0 and not ticker then ticker=C_Timer.NewTicker(1,L.watch("Overlay",draw))
-    elseif #queues==0 and ticker then ticker:Cancel() ticker=nil end
+    local queues={}
+    if o.queues then
+        queues=L.editMode and {{label="Blitz",wait="02:15",avg="05:40"}} or L.overlayQueues()
+    end
+    if L.editMode or #queues==0 then
+        if ticker then ticker:Cancel() ticker=nil end
+    elseif not ticker then ticker=C_Timer.NewTicker(1,L.watch("Overlay",draw)) end
     if #queues+#ratings==0 then panel:Hide() return end
     local used,y=0,6
     local ratio=o.size/14
@@ -471,12 +476,26 @@ end
 local waitingForRatings
 function L.updateOverlay()
     local o=L.options.hud
-    if not o.enabled or inside() then hide() return end
+    if not o.enabled or (not L.editMode and inside()) then hide() return end
     if not panel then create() end
-    ratings,waitingForRatings=L.overlayRatings()
+    if panel.editing~=L.editMode and panel.dragging then
+        panel:StopMovingOrSizing()
+        panel.dragging=nil
+    end
+    panel.editing=L.editMode
+    if L.editMode then
+        panel.lockButton:Hide()
+        panel.gearButton:Hide()
+        ratings,waitingForRatings={},false
+        for _,b in ipairs(order) do
+            if o[b] then
+                ratings[#ratings+1]={label=names[b].." "..metric(o,b),before=1982,after=2000,delta=18}
+            end
+        end
+    else ratings,waitingForRatings=L.overlayRatings() end
     if not panel.dragging then
-        panel:SetFrameStrata("MEDIUM")
-        panel:EnableMouse(not o.locked)
+        panel:SetFrameStrata(L.editMode and "HIGH" or "MEDIUM")
+        panel:EnableMouse(L.editMode or not o.locked)
         local lock=panel.lockButton
         if o.locked then lock.opened:Hide() lock.closed:Show()
         else lock.closed:Hide() lock.opened:Show() end
@@ -503,6 +522,7 @@ function L.overlayWorldChanged()
     if not L.options.hud.enabled then return end
     local function retry()
         if token~=transition or not L.options.hud.enabled then return end
+        if L.editMode then return end
         if inside() then hide()
         elseif not ratings or waitingForRatings then L.updateOverlay() end
     end

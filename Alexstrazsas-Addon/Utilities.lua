@@ -385,7 +385,7 @@ local castEvents={"START","STOP","DELAYED","CHANNEL_START","CHANNEL_UPDATE","CHA
     "EMPOWER_START","EMPOWER_UPDATE","EMPOWER_STOP","INTERRUPTED","SUCCEEDED"}
 local function setupRing()
     local o=L.options.tools
-    local visible=enabled("ring") and (not o.combat or InCombatLockdown())
+    local visible=enabled("ring") and (L.editMode or not o.combat or InCombatLockdown())
     local listen=visible and o.casts or false
     if host and host.trackCasts~=listen then
         host.trackCasts=listen
@@ -685,19 +685,91 @@ local function paintFlags()
         end
     end
 end
+-- The secure click must be ready before combat. Keep it visible on supported
+-- maps rather than changing protected frames when a carrier aura changes.
+local dropButton,dropPending
+local function flagSpell(id,fallback)
+    if C_Spell and C_Spell.GetSpellName then
+        local ok,name=pcall(C_Spell.GetSpellName,id)
+        name=ok and public(name)
+        if type(name)=="string" and name:find("%S") and not name:find("[%c/|]") then return name end
+    end
+    return fallback
+end
+local function placeDrop(b)
+    local o=L.options.tools
+    b:ClearAllPoints()
+    if o.dropX and o.dropY then
+        b:SetPoint("CENTER",UIParent,"BOTTOMLEFT",o.dropX*UIParent:GetWidth(),o.dropY*UIParent:GetHeight())
+    else
+        b:SetPoint("TOP",UIParent,"TOP",207,-8)
+    end
+end
+local function styleDrop(b)
+    b:SetSize(72,72)
+    b:SetClampedToScreen(true)
+    placeDrop(b)
+    b:SetFrameStrata("MEDIUM")
+    local bg=b:CreateTexture(nil,"BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(.02,.055,.09,.94)
+    local flag=b:CreateTexture(nil,"ARTWORK")
+    flag:SetSize(44,44)
+    flag:SetPoint("TOP",0,-4)
+    flag:SetTexture(L.art.."Flag")
+    local text=b:CreateFontString(nil,"OVERLAY")
+    text:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    text:SetPoint("BOTTOM",0,6)
+    text:SetText("Drop flag")
+end
+local function updateDropButton(show)
+    if InCombatLockdown() then dropPending=true return end
+    dropPending=nil
+    if not show then
+        if dropButton then dropButton:Hide() end
+        return
+    end
+    if not dropButton then
+        local b=CreateFrame("Button",nil,UIParent,"SecureActionButtonTemplate")
+        b:Hide()
+        styleDrop(b)
+        b:RegisterForClicks("LeftButtonDown","LeftButtonUp")
+        b:SetAttribute("useOnKeyDown",false)
+        b:SetAttribute("type1","macro")
+        -- Use only built-in flag spell names, never chat or player data.
+        b:SetAttribute("macrotext1","/cancelaura "..flagSpell(156621,"Alliance Flag")
+            .."\n/cancelaura "..flagSpell(156618,"Horde Flag")
+            .."\n/cancelaura "..flagSpell(34976,"Netherstorm Flag"))
+        b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight","ADD")
+        b:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_BOTTOM")
+            GameTooltip:SetText("Click to drop the flag you are carrying.")
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave",function() GameTooltip:Hide() end)
+        dropButton=b
+    end
+    placeDrop(dropButton)
+    dropButton:Show()
+end
 local function setupFlags(event)
     if event=="PVP_MATCH_ACTIVE" then completed=nil end
-    if event~="PVP_MATCH_COMPLETE" and not L.options.tools.flags and not zone and not completed and not host.trackFlags then return end
+    if event~="PVP_MATCH_COMPLETE" and not L.options.tools.flags and not zone and not completed and not host.trackFlags
+        and not dropPending and not (dropButton and dropButton:IsShown()) then return end
     local ok,_,kind,_,_,_,_,_,id=pcall(GetInstanceInfo)
-    local map=ok and public(kind)=="pvp" and bases[public(id)]
+    id=ok and public(kind)=="pvp" and public(id)
+    local map=bases[id]
+    local flagMap=map or ((id==489 or id==566 or id==968) and id or nil)
     -- Completion belongs to the map, independent of the display switch.
-    if event=="PVP_MATCH_COMPLETE" then completed=map or zone or completed
-    elseif ok and completed and map~=completed then completed=nil end
-    if map and not completed and event~="PVP_MATCH_ACTIVE" and C_PvP and C_PvP.IsMatchComplete then
+    if event=="PVP_MATCH_COMPLETE" then completed=flagMap or zone or completed
+    elseif ok and completed and flagMap~=completed then completed=nil end
+    if flagMap and not completed and event~="PVP_MATCH_ACTIVE" and C_PvP and C_PvP.IsMatchComplete then
         local valid,finished=pcall(C_PvP.IsMatchComplete)
-        if valid and public(finished) then completed=map end
+        if valid and public(finished) then completed=flagMap end
     end
-    local nextZone=map and not completed and enabled("flags") and map or nil
+    local active=flagMap and not completed and enabled("flags")
+    updateDropButton(active and L.options.tools.flagDrop)
+    local nextZone=active and map or nil
     if zone~=nextZone then flags={} zone=nextZone end
     local listen=not not zone
     if host.trackFlags~=listen then
@@ -751,6 +823,97 @@ local function setupFlags(event)
         if elapsed>=.2 then elapsed=0 paintFlags() end
     end)
 end
+-- Keep preview data separate from live carrier records, events and secure buttons.
+local flagPreview
+local function finishDropDrag(b)
+    if not b.moving then return end
+    b:StopMovingOrSizing()
+    b.moving=nil
+    local x,y=b:GetCenter()
+    if x and y then
+        local o=L.options.tools
+        o.dropX=x/UIParent:GetWidth()
+        o.dropY=y/UIParent:GetHeight()
+    end
+    placeDrop(b)
+end
+function L.editTools()
+    setupRing()
+    if not L.editMode or not enabled("flags") or zone then
+        if flagPreview then finishDropDrag(flagPreview.drop) flagPreview:Hide() end
+        return
+    end
+    local p=flagPreview
+    if not p then
+        p=CreateFrame("Frame",nil,UIParent)
+        flagPreview=p
+        p:SetSize(1,1)
+        p:SetPoint("TOP",UIParent,"TOP",0,-87)
+        p:EnableMouse(false)
+        p.drop=CreateFrame("Frame",nil,p)
+        p.drop:EnableMouse(true)
+        styleDrop(p.drop)
+        p.drop:SetMovable(true)
+        p.drop:RegisterForDrag("LeftButton")
+        p.drop:SetScript("OnDragStart",function(b)
+            if L.editMode and not InCombatLockdown() then b:StartMoving() b.moving=true end
+        end)
+        p.drop:SetScript("OnDragStop",finishDropDrag)
+        p.drop:SetScript("OnMouseUp",function(b,key)
+            if key=="RightButton" and L.editMode and not b.moving then
+                L.options.tools.dropX,L.options.tools.dropY=nil,nil
+                placeDrop(b)
+            end
+        end)
+        p.drop:SetScript("OnEnter",function(b)
+            GameTooltip:SetOwner(b,"ANCHOR_BOTTOM")
+            GameTooltip:SetText("Drag to move. Right-click to reset position.")
+            GameTooltip:Show()
+        end)
+        p.drop:SetScript("OnLeave",function() GameTooltip:Hide() end)
+        for i=1,2 do
+            local left=i==1
+            local anchor,side=left and "RIGHT" or "LEFT",left and "LEFT" or "RIGHT"
+            local direction=left and -1 or 1
+            local t=p:CreateFontString(nil,"OVERLAY")
+            p[i]=t
+            t:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
+            t:SetPoint(anchor,p,"CENTER",direction*44,0)
+            t.bg=p:CreateTexture(nil,"BACKGROUND")
+            t.bg:SetPoint("TOPLEFT",t,"TOPLEFT",-4,3)
+            t.bg:SetPoint("BOTTOMRIGHT",t,"BOTTOMRIGHT",4,-3)
+            t.bg:SetColorTexture(left and .7 or .1,left and .1 or .6,.1,.9)
+            local flag=p:CreateTexture(nil,"ARTWORK")
+            flag:SetPoint("CENTER",p,"CENTER",direction*21,0)
+            flag:SetSize(28,28)
+            flag:SetTexture(L.art.."Flag")
+            flag:SetVertexColor(left and 1 or .4,left and .4 or .7,left and .4 or 1)
+            t.name=p:CreateFontString(nil,"OVERLAY")
+            t.name:SetPoint(anchor,t,side,direction*10,0)
+            t.name:SetFont(STANDARD_TEXT_FONT,14,"OUTLINE")
+            t.name:SetText(left and "Dawnleaf" or "Frostwind")
+            t.roleIcon=p:CreateTexture(nil,"ARTWORK")
+            t.roleIcon:SetSize(21,21)
+            t.roleIcon:SetPoint(anchor,t.name,side,direction*4,0)
+            roleTexture(t.roleIcon,left and "HEALER" or "DAMAGER")
+        end
+    end
+    local o=L.options.tools
+    if not p.drop.moving then placeDrop(p.drop) end
+    p.drop:SetShown(o.flagDrop)
+    for i=1,2 do
+        local t=p[i]
+        t:SetText(flagRange(i==1 and 80 or 3)..(o.flagHP and (i==1 and "  87%" or "  66%") or ""))
+        if not o.flagClean then t:SetTextColor(1,1,1)
+        elseif i==1 then t:SetTextColor(.45,.82,1) else t:SetTextColor(1,.5,.46) end
+        t.bg:SetShown(not o.flagClean)
+        t.name:SetShown(not o.flagClean)
+        t.roleIcon:SetShown(not o.flagClean and o.flagRole)
+        local c=o.flagClass and RAID_CLASS_COLORS and RAID_CLASS_COLORS[i==1 and "DRUID" or "MAGE"]
+        if c then t.name:SetTextColor(c.r,c.g,c.b) else t.name:SetTextColor(1,1,1) end
+    end
+    p:Show()
+end
 function L.updateTools()
     if not host then
         host=CreateFrame("Frame")
@@ -763,7 +926,7 @@ function L.updateTools()
         host:RegisterEvent("DISPLAY_SIZE_CHANGED")
         L.watchScript(host,"OnEvent","Utilities",function(_,event,arg,id)
             if event=="PLAYER_ENTERING_WORLD" or event=="UI_SCALE_CHANGED" or event=="DISPLAY_SIZE_CHANGED"
-                or (event=="ADDON_LOADED" and arg=="Blizzard_FrameXML") then L.updateLoot() end
+                or (event=="ADDON_LOADED" and (arg=="Blizzard_FrameXML" or arg=="Blizzard_ActionBar")) then L.updateLoot() end
             if event=="PLAYER_REGEN_ENABLED" or (event=="ADDON_LOADED" and arg=="Blizzard_ObjectiveTracker") then
                 L.updateQuestDisplay()
             end
@@ -784,6 +947,7 @@ function L.updateTools()
                 if ring and ring:IsShown() and L.options.tools.casts then castChanged(event,id) end
             elseif event:find("^PLAYER_REGEN") then
                 if L.options.tools.ring and L.options.tools.combat then setupRing() end
+                if event=="PLAYER_REGEN_ENABLED" and dropPending then setupFlags(event) end
             else
                 if event=="PLAYER_ENTERING_WORLD" and L.options.tools.ring then setupRing() end
                 if event~="ZONE_CHANGED_NEW_AREA" then flags={} end
@@ -801,8 +965,9 @@ function L.updateTools()
 end
 
 local modules={
+    setups={"Character setups","Copy bars, keybinds and macros between characters"},
     news={"What's new","Updates and improvements"},
-    loot={"UI Tweaks","Loot, quests, vendors and mail"},
+    loot={"UI Tweaks","Action bars, loot, quests, vendors and mail"},
     objectives={"Battleground objectives","Base timers, win estimates and callouts"},
     performance={"Performance dashboard","Memory, frame rate and saved errors"},
     hud={"MMR overlay","Ratings, time queued and average wait"},
@@ -813,6 +978,17 @@ local modules={
     roster={"Battleground Enemies","Team lists, health and crowd control"}
 }
 local order={"hud","ring","stats","flags","top","roster","objectives","loot"}
+function L.editSummary()
+    local names={}
+    local short={hud="MMR",ring="Cursor",stats="Stat tooltips",flags="Flags",roster="BGE",objectives="Timers"}
+    for _,key in ipairs(order) do
+        if (key=="hud" and L.options.hud.enabled) or (key=="loot" and L.options.tools.uiTweaks)
+            or (key~="hud" and key~="loot" and enabled(key)) then
+            names[#names+1]=short[key] or modules[key][1]
+        end
+    end
+    return #names>0 and table.concat(names,"  ·  ") or "No modules enabled. Open Settings to turn them on."
+end
 function L.openTools(key)
     if key=="performance" and UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
     L.f.toolsPage=key
@@ -834,11 +1010,11 @@ end
 local optionHelp={
     loot="Replace standard item, gold and currency alerts with a movable stack. Switch off for Blizzard alerts.",
     hideQuests="Hide quest and recipe entries under All Objectives. Your watch list stays intact.",
-    confirmVendor="The purchase spends your currency immediately. Hold Alt when buying to review the prompt.",
-    confirmMail="Accept the loss of refund eligibility for mail attachments. This does not click Send for you.",
+    confirmVendor="Spend currency immediately. Hold Alt to review the cost first.",
+    confirmMail="Skip the warning about losing refund eligibility. You still click Send.",
     sheet="Hover over a secondary stat on your character sheet to see its rating and any penalty.",
     items="Show estimated stat gains in item tooltips. These estimates do not subtract your equipped item.",
-    casts="Show an inner ring while you cast or channel. Turn this on to see the global cooldown too.",
+    casts="Track casts and channels inside the ring. This also enables the global cooldown option.",
     classColor="Match the outer ring to your character’s class color.",
     combat="Hide the ring whenever you leave combat.",
     gcd="Show the global cooldown after an instant ability. Requires Cast progress.",
@@ -846,22 +1022,21 @@ local optionHelp={
     flagHP="Show the carrier’s health next to the distance when WoW provides it.",
     flagClass="Use the carrier’s class color for their name. Turn off Compact flags to see names.",
     flagRole="Show a tank, healer or damage icon when the role is known. Requires Compact flags off.",
+    flagDrop="Show Drop flag in Warsong Gulch, Twin Peaks and Eye of the Storm. Drag it in Edit mode. Right-click there to reset its position.",
 }
+for i=1,8 do optionHelp["hoverBar"..i]="Show Action Bar "..i.." only while hovering over it. Keybinds still work." end
 local function switch(key,right,y,option,label)
     local o,field=L.options.tools,option or (key=="loot" and "uiTweaks" or key)
     if key=="hud" then o,field=L.options.hud,"enabled" end
     local on=o[field]
-    local r,g,b=.23,.29,.36
-    if on then r,g,b=.14,.74,.45 end
+    local track,thumb,edge=U.switchColors(on)
     local x=right-46
     U.label(x-46,y-5,36,32,on and "On" or "Off",14,"RIGHT",on and L.theme.text or "b9cddd")
-    U.rect(x+11,y,24,22,r,g,b)
-    for _,offset in ipairs({0,24}) do
-        local cap=U.image(x+offset-1,y-1,24,24,L.art.."CursorDisc")
-        cap:SetVertexColor(r,g,b,1)
-    end
-    local knob=U.image(x+(on and 26 or 2),y+2,18,18,L.art.."CursorDisc")
-    knob:SetDrawLayer("ARTWORK",1)
+    if L.theme.styled then
+        U.rect(x,y,46,22,unpack(edge)):SetDrawLayer("ARTWORK",0)
+        U.rect(x+1,y+1,44,20,unpack(track)):SetDrawLayer("ARTWORK",1)
+    else U.rect(x,y,46,22,unpack(track)) end
+    U.rect(x+(on and 26 or 2),y+2,18,18,unpack(thumb)):SetDrawLayer("ARTWORK",2)
     local help=option and optionHelp[option] or "Turn the entire module on or off. Your preferences stay saved."
     if option and not o.uiTweaks then help="UI Tweaks is off. Turn it on at the top to apply this setting.\n"..help end
     U.button(x-46,y-8,98,38,nil,function()
@@ -891,6 +1066,7 @@ local sections={
     {"stats",170,"Your ratings","mastery haste versatility crit diminishing returns penalty threshold next tier lost effective raw refresh"},
     {"flags",0,"Compact flags","clean layout distance range cap dropped carrier names health hp meters yards on cap far"},
     {"flags",0,"Class colors and role icons","color names by class healer tank dps"},
+    {"flags",0,"Drop flag button","drop flag cancel carrier warsong twin peaks eye storm"},
     {"top",0,"Target and focus","arena battlegrounds world pvp"},
     {"top",170,"Nameplate marker","show when solo white zero teammates red yellow corners diamond skull icon size opacity horizontal vertical priority threshold group combat required"},
     {"top",170,"Count only in combat","group combat required"},
@@ -911,8 +1087,10 @@ local sections={
     {"loot",180,"Hide all quests","quest tracker objectives campaign profession recipe world bonus hide disable"},
     {"loot",310,"Auto-confirm purchases","vendor exchanges auto skip purchase buy merchant currency conquest tokens yes"},
     {"loot",435,"Skip mail refund warning","confirm mail attachments auto skip send mailbox item nonrefundable refund warning okay"},
+    {"loot",600,"Show action bars on hover","mouseover mouse over hide invisible fade hotbar actionbar action bars 1 2 3 4 5 6 7 8"},
     {false,0,"Addon window","scale reset dimensions size slim wide accent pick color default show hide minimap button explore exit sample data",554},
     {"news",0,"Release notes","changelog updates new features"},
+    {"setups",0,"Copy character settings","profile transfer alt load save copy action bars abilities spells keybinds bindings macros layout talents hero pvp mounts pets toys resource bar undo"},
     {false,554,"Account history","gl2 backup back up export import restore delete matches",874}
 }
 local function settingsSearch(x,y,w)
@@ -971,8 +1149,10 @@ function L.toolList(x,y,w)
         U.rect(x+10,top+2,w-20,57,U.tint(active and .075 or .018))
         local conflict=waiting and (key=="roster" and waiting or originals[key])
         if conflict then U.rect(x+12,top+13,3,35,1,.38,.36)
-        elseif active then U.rect(x+12,top+13,3,35,.24,.87,.53)
-        else U.rect(x+12,top+13,3,35,.32,.39,.45) end
+        else
+            local rail=select(4,U.switchColors(active))
+            U.rect(x+12,top+13,3,35,unpack(rail)):SetDrawLayer("ARTWORK",1)
+        end
         U.label(x+26,top+6,w-198,26,title,16,nil,active and "ffffff" or "b9cddd")
         U.label(x+26,top+30,w-198,22,waiting and ("Paused by "..conflict) or modules[key][2],13,nil,waiting and "ff7777" or "b9cddd")
         U.button(x+16,top+3,w-182,55,nil,function() L.openTools(key) end,nil,nil,"Open "..title.." settings"..(conflict and (". Disable "..conflict.." in WoW AddOns and type /reload to resume.") or ""))
@@ -1028,12 +1208,14 @@ local function resetModule(key)
     elseif key=="ring" then
         o.casts,o.classColor,o.combat,o.gcd=true,true,false,true
         o.diameter,o.weight=44,3
-    elseif key=="flags" then o.flagClean,o.flagHP,o.flagClass,o.flagRole=false,true,true,true
+    elseif key=="flags" then o.flagClean,o.flagHP,o.flagClass,o.flagRole,o.flagDrop=false,true,true,true,true
+        o.dropX,o.dropY=nil,nil
     elseif key=="stats" then o.sheet,o.items=true,true
     elseif key=="top" then options.targeting=L.targetOptions({})
     elseif key=="roster" then options.roster=L.rosterOptions({})
     elseif key=="objectives" then L.resetTimerProfile()
     elseif key=="loot" then
+        for i=1,8 do o["hoverBar"..i]=false end
         o.loot,o.lootX,o.lootY=true,nil,nil
         o.hideQuests,o.confirmVendor,o.confirmMail=false,false,false
     end
@@ -1095,18 +1277,53 @@ function L.utilitySettings()
     T(x+122,80,w-345,33,modules[key][1],20,nil,L.theme.pale)
     U.rect(x,120,w,1,U.tint(.32))
     if key=="performance" then return L.performanceSettings(x,w) end
+    if key=="setups" then return L.setupSettings(x,w) end
     if key=="news" then
-        U.box(x,128,w,270)
-        T(x+18,142,w-36,32,"Release notes    "..L.releaseVersion(),18,nil,L.theme.text)
-        for i,line in ipairs({
-            "Timers now resume when you re-enable them in another match on the same map.",
-            "Bug reports now identify loot and UI Tweaks errors. Use /bg bugs to copy a report.",
-            "Defaults resets one module. For timers, only the selected profile changes.",
-            "Green marks enabled options. Hover over gray settings to learn what they need.",
-            "If another addon takes over, hover over the paused module for instructions.",
-            "Alexstrazsas-Addon now opens with /bg or /alexstrazsas."
-        }) do T(x+18,146+i*39,w-36,32,line,14,nil,"c9dcef") end
-        U.finish(410)
+        local c=L.theme
+        T(r-200,80,200,33,"Version "..L.releaseVersion(),14,"RIGHT",c.text)
+        U.box(x,136,w,100,true)
+        U.rect(x,136,3,100,U.tint(1))
+        T(x+20,146,w-166,32,"Arrange your battleground UI",19,nil,c.text)
+        T(x+20,179,w-166,21,"Use the grid to align your panels and buttons.",14,nil,c.pale)
+        T(x+20,201,w-166,21,"Preview base, flag and orb timers before you queue.",14,nil,c.pale)
+        B(r-130,169,112,34,"Edit mode",function() SlashCmdList.ALEXSTRAZSASADDON("edit") end,true,14,
+            "Open Edit mode outside combat and instances.")
+        local y=252
+        local function note(title,body,button,page,offset)
+            local function mark(dx,dy,width,height)
+                U.rect(x+18+dx,y+23+dy,width,height,U.tint(.95))
+            end
+            if page=="loot" then
+                for i=0,2 do mark(i*9,8,7,8) end
+            elseif page=="objectives" then
+                mark(1,4,22,3) mark(1,11,16,3) mark(1,18,10,3)
+            elseif page=="roster" then
+                mark(9,2,6,20) mark(2,9,7,6) mark(15,9,7,6)
+            elseif page=="top" then
+                for i=0,1 do
+                    for j=0,1 do mark(17*i,21*j,7,3) mark(21*i,17*j,3,7) end
+                end
+            elseif page=="setups" then
+                mark(2,1,15,2) mark(2,3,2,14) mark(7,6,16,2) mark(7,8,2,13)
+                mark(21,8,2,13) mark(7,21,16,2)
+            else U.image(x+17,y+21,26,26,L.art.."Flag") end
+            T(x+58,y+8,w-222,26,title,16,nil,c.text)
+            T(x+58,y+36,w-222,23,body,14,nil,c.pale)
+            B(r-143,y+18,132,32,button,function()
+                L.openTools(page)
+                if offset then U.scroll(offset) end
+            end,false,14,"Open "..modules[page][1].." settings")
+            U.rect(x+12,y+70,w-24,1,U.tint(.22))
+            y=y+71
+        end
+        note("Character setups","Copy bars, macros and keybinds to an alt.","Setups","setups")
+        note("Action bars on hover","Choose which bars to hide until you hover.","UI Tweaks","loot",646)
+        note("Timers and callouts","Drag INC to move the buttons and timers together.","BG timers","objectives")
+        note("Healers first","Group known healers above tanks and damage dealers.","BGE","roster")
+        note("Consistent target markers","Nameplate zoom no longer enlarges your brackets.","TopTarget","top")
+        note("Movable flag button","Drag Drop flag in Edit mode. Right-click to reset.","Follow the Flag","flags")
+        T(x+16,y+10,w-32,26,"Found a bug? Type /bg bugs to copy a report.",14,nil,c.pale)
+        U.finish(y+48)
         return
     end
     local confirm="reset:"..key
@@ -1141,7 +1358,7 @@ function L.utilitySettings()
             end,false,16,(d<0 and "Decrease " or "Increase ")..label)
         end
     end
-    local h=key=="ring" and 298 or key=="flags" and 206 or 151
+    local h=key=="ring" and 298 or key=="flags" and 250 or 151
     local half=(w-48)/2
     U.box(x,128,w,h)
     local msg=external(key) and "Disable "..originals[key].." in AddOns, then type /reload to use this module." or
@@ -1169,6 +1386,7 @@ function L.utilitySettings()
         toggle("flagHP","Carrier health",r-18-half,240,half)
         toggle("flagClass","Color names by class",x+18,284,half)
         toggle("flagRole","Role icons",r-18-half,284,half)
+        toggle("flagDrop","Drop flag button",x+18,328,half)
     end
     preview(x,140+h,w,key,o)
 end

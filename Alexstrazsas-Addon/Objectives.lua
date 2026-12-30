@@ -1130,25 +1130,32 @@ local function deferCalls()
         return true
     end
 end
+local function alignCalls()
+    if preview or not hud.handle:IsShown() or deferCalls() then return end
+    local x=hud:GetLeft()
+    if not x and hud:GetCenter() then x=hud:GetCenter()-prefs.width/2 end
+    local y=prefs.up and hud:GetBottom() or hud:GetTop()
+    if not x or not y then return end
+    x,y=x+33,y+(prefs.up and -2 or 24)
+    for _,btn in ipairs(hud.buttons) do
+        if btn.location then
+            if btn:GetScale()~=hud:GetScale() then btn:SetScale(hud:GetScale()) end
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",x+btn.offset,y)
+        end
+    end
+end
 local function placeTimer()
     if not hud or hud.moving then return end
     local o=prefs
     local w,h=UIParent:GetWidth()/hud:GetScale(),UIParent:GetHeight()/hud:GetScale()
     hud:ClearAllPoints()
     hud:SetPoint(o.up and "BOTTOM" or "TOP",UIParent,"BOTTOMLEFT",(o.timerX or .5)*w,o.timerY and o.timerY*h or (o.up and h*.68 or h-141))
-    if not hud.handle:IsShown() or deferCalls() then return end
-    local x=(hud:GetLeft() or hud:GetCenter()-o.width/2)+33
-    local y=(o.up and hud:GetBottom() or hud:GetTop() or 0)+(o.up and -2 or 24)
-    for _,btn in ipairs(hud.buttons) do
-        if btn.location then
-            btn:SetScale(hud:GetScale())
-            btn:ClearAllPoints()
-            btn:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",x+btn.offset,y)
-        end
-    end
+    alignCalls()
 end
 local function stopTimerDrag()
     if not hud.moving then return end
+    hud.handle:SetScript("OnUpdate",nil)
     hud:StopMovingOrSizing()
     hud.moving=nil
     local x,y=hud:GetCenter(),prefs.up and hud:GetBottom() or hud:GetTop()
@@ -1159,12 +1166,19 @@ local function stopTimerDrag()
     end
     placeTimer()
 end
+local function followDrag()
+    if InCombatLockdown() then stopTimerDrag() return end
+    alignCalls()
+end
 local function startTimerDrag(source)
     if hud.handle:IsShown() and InCombatLockdown() then return end
     if (preview or not prefs.timerLocked) and not hud.moving then
         if source and source~=hud then GameTooltip:Hide() end
         hud.moving=true
         hud:StartMoving()
+        if not preview and hud.handle:IsShown() then
+            hud.handle:SetScript("OnUpdate",followDrag)
+        end
     end
 end
 local function bindDrag(frame)
@@ -1183,10 +1197,11 @@ local style=0
 local function fit(label,size,width)
     label:SetWidth(0)
     local face=faces[prefs.face]
-    if not label:SetFont(face,size,"OUTLINE") then face=STANDARD_TEXT_FONT label:SetFont(face,size,"OUTLINE") end
+    local flags=prefs.background<50 and "OUTLINE" or ""
+    if not label:SetFont(face,size,flags) then face=STANDARD_TEXT_FONT label:SetFont(face,size,flags) end
     local measured=label:GetStringWidth() or 0
     if measured>width then
-        label:SetFont(face,math.max(9,math.floor(size*width/measured)),"OUTLINE")
+        label:SetFont(face,math.max(9,math.floor(size*width/measured)),flags)
         measured=label:GetStringWidth() or width
     end
     label:SetWidth(width)
@@ -1204,7 +1219,7 @@ local function line(title,value,color,progress,urgent,icon,isMeter)
         row.fill=row:CreateTexture(nil,"ARTWORK")
         row.fill:SetPoint("BOTTOMLEFT")
         row.icon=row:CreateTexture(nil,"ARTWORK")
-        row.icon:SetPoint("LEFT",8,1)
+        row.icon:SetPoint("LEFT",9,1)
         row.icon:SetTexCoord(.07,.93,.07,.93)
         row.title=font(row,13)
         row.title:SetJustifyH("LEFT")
@@ -1218,7 +1233,7 @@ local function line(title,value,color,progress,urgent,icon,isMeter)
         row.isMeter=isMeter
         row.style=style
         local size=math.min(o.iconSize,o.height-6)
-        row.pad=o.icons and not isMeter and size+16 or 11
+        row.pad=o.icons and not isMeter and size+18 or 11
         row.icon:SetSize(size,size)
         row.icon:SetShown(o.icons and not isMeter)
         row.title:ClearAllPoints()
@@ -1230,8 +1245,14 @@ local function line(title,value,color,progress,urgent,icon,isMeter)
         local point=o.up and "BOTTOM" or "TOP"
         row:SetPoint(point,hud,point,0,o.up and offset or -offset)
         row:SetSize(o.width,o.height)
-        row.bg:SetColorTexture(.012,.035,.064,o.background/100)
-        row.accent:SetSize(3,o.height)
+        row.bg:SetColorTexture(.015,.028,.052,o.background/100)
+        row.accent:SetSize(2,o.height)
+        if not row.track then
+            row.track=row:CreateTexture(nil,"BORDER")
+            row.track:SetPoint("BOTTOMLEFT")
+            row.track:SetColorTexture(1,1,1,.12)
+        end
+        row.track:SetSize(o.width,2)
         row.fill:SetTexture(o.texture==1 and "Interface\\Buttons\\WHITE8X8" or "Interface\\TargetingFrame\\UI-StatusBar")
         row.lastColor,row.lastValue,row.lastTitle=nil,nil,nil
     end
@@ -1259,8 +1280,9 @@ local function line(title,value,color,progress,urgent,icon,isMeter)
         end
         row.isTime,row.lastTitle,row.lastValue=time,title,value
     end
+    row.track:SetShown(progress~=nil and progress~=false)
     if progress then
-        row.fill:SetSize(math.max(1,o.width*math.min(1,progress)),3)
+        row.fill:SetSize(math.max(1,o.width*math.min(1,progress)),2)
         row.fill:Show()
     else row.fill:Hide() end
     if row.meter and not isMeter then row.meter:Hide() end
@@ -1376,7 +1398,9 @@ local function renderTimes()
     end
 end
 local function hideCalls()
-    if not hud or deferCalls() then return end
+    if not hud then return end
+    for _,btn in ipairs(hud.samples) do btn:Hide() end
+    if deferCalls() then return end
     hud.handle:Hide()
     for _,btn in ipairs(hud.buttons) do
         btn:Hide()
@@ -1387,45 +1411,63 @@ end
 local function callButtons()
     if deferCalls() then return end
     hideCalls()
-    local list=S.list or calls[S.id]
-    if preview or not list or not prefs.calls then return end
-    hud.caption:SetText(S.id==998 and "|cff78cbffORB|r" or "|cff78cbffINC|r")
+    local map=preview and (L.editMap or 761) or S.id
+    local list=preview and (nodes[map] or calls[map]) or S.list or calls[S.id]
+    if not list or not prefs.calls then return end
+    hud.caption:SetText(map==998 and "ORB" or "INC")
+    hud.caption:SetTextColor(.55,.86,1)
     hud.handle:ClearAllPoints()
     hud.handle:SetPoint("TOPLEFT",hud,prefs.up and "BOTTOMLEFT" or "TOPLEFT",0,prefs.up and -2 or 24)
     hud.handle:Show()
-    local width=math.floor((prefs.width-33)/#list)
+    local span=prefs.width-33
+    -- Preview buttons follow the drag handle and never receive a chat macro.
+    local pool=preview and hud.samples or hud.buttons
     for i,name in ipairs(list) do
-        local btn=hud.buttons[i]
+        local btn=pool[i]
         if not btn then
-            btn=CreateFrame("Button",nil,UIParent,"SecureActionButtonTemplate")
-            btn:SetFrameStrata("MEDIUM")
-            btn:SetFrameLevel(hud:GetFrameLevel()+5)
-            btn:RegisterForClicks("LeftButtonDown","LeftButtonUp")
-            btn:SetAttribute("useOnKeyDown",false)
-            btn:SetAttribute("type1","macro")
+            if preview then
+                btn=CreateFrame("Button",nil,hud.handle)
+                bindDrag(btn)
+            else
+                btn=CreateFrame("Button",nil,UIParent,"SecureActionButtonTemplate")
+                btn:SetFrameStrata("MEDIUM")
+                btn:SetFrameLevel(hud:GetFrameLevel()+5)
+                btn:RegisterForClicks("LeftButtonDown","LeftButtonUp")
+                btn:SetAttribute("useOnKeyDown",false)
+                btn:SetAttribute("type1","macro")
+            end
             btn.bg=btn:CreateTexture(nil,"BACKGROUND")
             btn.bg:SetAllPoints()
-            btn.bg:SetColorTexture(.01,.12,.22,.84)
+            btn.bg:SetColorTexture(.023,.060,.105,.94)
             btn:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight","ADD")
             btn.label=font(btn,11)
             btn.label:SetPoint("CENTER")
+            btn.label:SetJustifyH("CENTER")
             btn:SetScript("OnEnter",function(self)
                 GameTooltip:SetOwner(self,"ANCHOR_TOP")
-                GameTooltip:SetText("Left-click to send to instance chat")
+                GameTooltip:SetText(preview and "Preview only • Drag to move" or "Left-click to send to instance chat")
                 GameTooltip:AddLine(self.callText)
                 GameTooltip:Show()
             end)
             btn:SetScript("OnLeave",function() GameTooltip:Hide() end)
-            hud.buttons[i]=btn
+            pool[i]=btn
         end
         btn.location=name
+        -- Distribute the remainder so the last button ends flush with the timers.
+        btn.offset=math.floor((i-1)*(span+2)/#list)
+        local width=math.floor(i*(span+2)/#list)-btn.offset-2
         btn.label:SetText(short[name] or name)
-        fit(btn.label,11,width-4)
-        btn:SetSize(width-2,22)
-        btn.offset=(i-1)*width
+        btn.label:SetTextColor(rgb(map==998 and orbColors[i] or "e6f1ff"))
+        fit(btn.label,12,width-4)
+        btn:SetSize(width,22)
         -- Only fixed map labels enter the macro. WoW handles the physical click.
-        btn.callText=S.id==998 and name:match(" orb$") and (name.." is available!") or ("Incoming at "..name.."!")
-        btn:SetAttribute("macrotext1","/i "..btn.callText)
+        btn.callText=map==998 and name:match(" orb$") and (name.." is available!") or ("Incoming at "..name.."!")
+        if preview then
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT",hud.handle,"TOPLEFT",33+btn.offset,0)
+        else
+            btn:SetAttribute("macrotext1","/i "..btn.callText)
+        end
         btn:Show()
     end
 end
@@ -1492,7 +1534,22 @@ local function paint(now)
     local o=prefs
     S.n,S.now=0,now
     for i=#ordered,1,-1 do ordered[i]=nil end
-    if preview then
+    if preview and L.editMap==998 then
+        line("Preview","Kotmogu",ice)
+        if o.forecast then line("Horde lead","+106",red) end
+        if o.orbs then
+            for i,name in ipairs(orbNames) do
+                line(name.." orb",S.demoNames[i],orbColors[i],nil,nil,S.orbArt[i])
+            end
+        end
+    elseif preview and L.editMap==2106 then
+        local elapsed=(now-S.demo)%30
+        if o.matchClock then deadline("Time left",now+300-elapsed,nil,ice,134376) end
+        if o.flagTimes then deadline("Alliance return",now+12-elapsed%12,12,blue,132486) end
+        if o.waves then deadline("Next rez",now+15-elapsed%15,15,"7cf1bf",135955) end
+        renderTimes()
+        line("Preview","Warsong Gulch",ice)
+    elseif preview then
         local elapsed=(now-S.demo)%30
         if o.caps then
             deadline("Lighthouse",now+30-elapsed,30,blue,132486)
@@ -1775,18 +1832,22 @@ function L.updateObjectives(test)
             if preview and button=="RightButton" then L.updateObjectives(false) L.refresh() end
         end)
         hud.handle=CreateFrame("Frame",nil,hud)
-        hud.handle:SetSize(32,22)
+        hud.handle:SetSize(31,22)
+        hud.handle.bg=hud.handle:CreateTexture(nil,"BACKGROUND")
+        hud.handle.bg:SetAllPoints()
+        hud.handle.bg:SetColorTexture(.025,.15,.24,.97)
         bindDrag(hud.handle)
         hud.handle:SetScript("OnEnter",function(self)
             GameTooltip:SetOwner(self,"ANCHOR_TOP")
-            GameTooltip:SetText(S.id==998 and "Click a color to announce an available orb" or "Click a location to call incoming")
-            GameTooltip:AddLine(prefs.timerLocked and "Locked in Battleground objectives" or "Drag here to move timers")
+            GameTooltip:SetText(preview and "Incoming preview • No messages sent" or (S.id==998 and "Click a color to announce an available orb" or "Click a location to call incoming"))
+            GameTooltip:AddLine(InCombatLockdown() and "Move after combat" or
+                not preview and prefs.timerLocked and "Locked in Battleground objectives" or "Drag to move timers and callouts")
             GameTooltip:Show()
         end)
         hud.handle:SetScript("OnLeave",function() GameTooltip:Hide() end)
         hud.caption=font(hud.handle,12)
         hud.caption:SetPoint("CENTER")
-        hud.rows,hud.buttons={},{}
+        hud.rows,hud.buttons,hud.samples={},{},{}
         hud.handle:Hide()
     end
     hud:SetFrameStrata(preview and "FULLSCREEN_DIALOG" or "MEDIUM")
@@ -1830,7 +1891,8 @@ function L.updateObjectives(test)
         S.control,S.previousScan,S.cars,S.spawnWindow=nil,nil,{},nil
     end
     if preview then S.demo=S.demo or GetTime() end
-    if id==998 and not S.orbArt then
+    if preview and L.editMap==998 then S.demoNames={"Brook","Dawn","Oak","Ash"} end
+    if (id==998 or (preview and L.editMap==998)) and not S.orbArt then
         S.orbArt={}
         for i,spell in ipairs(orbSpells) do S.orbArt[i]=get(C_Spell and C_Spell.GetSpellTexture,spell) end
     end
@@ -1937,7 +1999,7 @@ function L.objectiveSettings(x,w)
         else L.f.confirm="reset:objectives" L.refresh() end
     end,false,"Restore default timer settings for the selected profile. Go back to cancel.")
     U.label(x+18,955,w-36,24,standalone() and "Capping is running. Disable it and reload to use these timers." or
-        "Click a location to alert your team. Unlock and drag INC outside combat.",13,nil,ice)
+        "Click a location to alert your team. Drag INC when unlocked and out of combat.",13,nil,ice)
     U.label(x+18,979,w-36,24,"Predictions assume scoring stays steady. Your score appears first.",13,nil,ice)
     U.box(x,1028,w,146)
     U.label(x+18,1036,w-36,28,"Win conditions",18,nil,L.theme.text)
@@ -1948,7 +2010,7 @@ function L.objectiveSettings(x,w)
         end,o[k],timerHelp[k])
         if not o.comeback then U.unavailable(control,"Turn on Win conditions first.") end
     end
-    U.label(x+18,1110,w-36,24,"Finish claiming the base before zero. Include travel and cast time.",13,nil,ice)
+    U.label(x+18,1110,w-36,24,"Capture before the timer ends. Allow time to travel and cast.",13,nil,ice)
     U.label(x+18,1134,w-36,24,"Hold assumes you claim now. Next cycle assumes bases lock together.",13,nil,ice)
     U.finish(1190)
 end

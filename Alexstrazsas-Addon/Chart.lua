@@ -2,6 +2,56 @@ local _,L=...
 local U,f=L.ui,L.f
 local colors={{1,.32,.26},{.78,.45,1},{.08,.72,1},{1,.47,.78},{.44,.88,.78},{.58,.94,.39}}
 local muted="a9bfd2"
+local lightColors={{.67,.03,.29},{.31,.13,.67},{.02,.33,.67},{.65,.23,.04},{.02,.40,.34},{.34,.39,.01}}
+-- Texture, focal point and opacity on dark panels.
+local scenes={
+    Classic={"ClassicPlot",.50,.35,.46},
+    Alliance={"AlliancePlot",.70,.42,.39},
+    Horde={"HordePlot",.30,.42,.40},
+    Graphite={"GraphitePlot",.61,.24,.32},
+    Weed={"WeedPlot",.50,.50,.42},
+}
+local function plotBackground(x,y,w,h)
+    local t=L.theme
+    if w<=0 or h<=0 then return end
+    if t.styled then U.rect(x,y,w,h,t.r,t.g,t.b,t.light and .07 or .045):SetDrawLayer("BACKGROUND",-8) end
+    local scene=scenes[L.options.style]
+    if scene then
+        local du,dv=math.min(1,w/(2*h)),math.min(1,2*h/w)
+        local u=math.max(0,math.min(1-du,scene[2]-du/2))
+        local v=math.max(0,math.min(1-dv,scene[3]-dv/2))
+        local photo=U.image(x,y,w,h,L.art..scene[1])
+        photo:SetDrawLayer("BACKGROUND",L.options.style=="Weed" and -8 or -7)
+        photo:SetTexCoord(u,u+du,v,v+dv)
+        photo:SetVertexColor(1,1,1,t.light and .18 or scene[4])
+    end
+    if L.options.style=="Weed" then
+        local size=math.min(w,h)*.95
+        local leaf=U.image(x+(w-size)/2,y+(h-size)/2,size,size,L.art.."Leaf")
+        leaf:SetDrawLayer("BACKGROUND",-7)
+        leaf:SetVertexColor(1,1,1,t.light and .28 or .22)
+        return
+    end
+    if L.options.style~="Kitty Pop" then return end
+    -- Keep the portrait's headroom and aspect ratio at both graph sizes.
+    local width=math.min(w,h*1.5)
+    local scale=math.max(width/375,h/467)
+    local u=(375-width/scale)*.5
+    local left=x+(w-width)*.5
+    local photo=U.image(left,y,width,h,L.art.."KittyPlot")
+    photo:SetDrawLayer("BACKGROUND",-7)
+    photo:SetTexCoord((u+.5)/512,(u+width/scale-.5)/512,.5/512,(h/scale-.5)/512)
+    photo:SetVertexColor(1,.87,.96,t.light and .32 or .26)
+    if width<w and CreateColor then
+        local r,g,b=unpack(t.panel)
+        for i=1,2 do
+            local edge=U.rect(i==1 and left or left+width*.8,y,width*.2,h,1,1,1)
+            edge:SetDrawLayer("BACKGROUND",-6)
+            edge:SetGradient("HORIZONTAL",CreateColor(r,g,b,2-i),CreateColor(r,g,b,i-1))
+            edge.plotFade=true
+        end
+    end
+end
 
 -- Keep just the last display mode and the points that can actually be drawn.
 -- Window dimensions affect placement only, so resizing can reuse the data.
@@ -155,7 +205,16 @@ function L.chart(out,w,top,left,height,expanded)
     local compact=left~=nil
     U.region(20,208,w,left or 20,top or 208,w)
     local panel=U.box(20,208,w,height or 368)
-    panel:SetBackdropColor(.012,.032,.056,.94)
+    local theme=L.theme
+    local crHex,mmrHex=theme.crHex,theme.mmrHex
+    local cr,mmr=colors[1],theme.ink
+    local seriesColors=theme.light and lightColors or colors
+    if theme.styled then
+        panel:SetBackdropColor(theme.panel[1],theme.panel[2],theme.panel[3],.94)
+        if L.options.style~="Classic" or theme.light then
+            cr,mmr={L.rgb(crHex)},{L.rgb(mmrHex)}
+        end
+    else panel:SetBackdropColor(.012,.032,.056,.94) end
     if not f.cr and not f.mmr then f.cr=true end
     local series=L.sorted(out,"series","name")
     -- Keep the small plot to one pair of lines without filtering the match list.
@@ -234,7 +293,7 @@ function L.chart(out,w,top,left,height,expanded)
     for i=1,6 do
         local s=series[(page-1)*6+i]
         if s then
-            local c=colors[i]
+            local c=multi and seriesColors[i] or cr
             local name=s.name -- Keep realms visible when characters share a name.
             if multi then
                 local x,y=right-legend+8,261+(i-1)*49
@@ -255,7 +314,8 @@ function L.chart(out,w,top,left,height,expanded)
                 if f[key] then
                     local ink=c
                     if key=="mmr" then
-                        if not multi then ink=L.theme.ink
+                        if not multi then ink=mmr
+                        elseif f.cr and theme.light then ink={.19+.81*c[1],.19+.81*c[2],.19+.81*c[3]}
                         elseif f.cr then ink={.55+.45*c[1],.55+.45*c[2],.55+.45*c[3],.78} end
                     end
                     local a=curve(s,key,changes,budget,multi)
@@ -269,7 +329,7 @@ function L.chart(out,w,top,left,height,expanded)
                         local span=(w-28-(compact and 0 or nav))/(f.cr and f.mmr and 2 or 1)
                         local x=34+#curves*span
                         local title=a.hasTeam and (a.hasPersonal and "Mixed MMR" or "Team MMR") or key:upper()
-                        local color=key=="cr" and "ff8273" or L.theme.text
+                        local color=key=="cr" and crHex or mmrHex
                         local stats=changes and ("Best  "..L.delta(peak)) or ("Peak  "..(peak or "—"))
                         if compact then
                             local last=a.points[#a.points]
@@ -296,6 +356,7 @@ function L.chart(out,w,top,left,height,expanded)
         U.label(36,254,space,28,f.cr and f.mmr and ("CR   /   MMR (lighter)"..(space>340 and "     ·     Click a name to focus" or "")) or "Click a name to focus",13,nil,muted)
     end
     if not low then
+        plotBackground(x0,y0,x1-x0,y1-y0)
         local mid=20+(w-legend)/2
         local center=(y0+y1)/2
         U.label(32,center-40,w-legend-24,48,#out.rows==0 and "No matches in this view" or changes and "No rating changes recorded" or "No ratings in this range",compact and 14 or 17,"CENTER",muted)
@@ -309,6 +370,7 @@ function L.chart(out,w,top,left,height,expanded)
     if changes then low,high=math.min(low,0),math.max(high,0) end
     local ends=not compact and not single and not multi
     if ends then x1=right-73 end
+    plotBackground(x0,y0,x1-x0,y1-y0)
     local compare=single and (curves[1].start or (curves[2] and curves[2].start))
     local startX,endX=x0+(x1-x0)*.2,x0+(x1-x0)*.68
     local margin=math.max(8,(high-low)*.08)
@@ -329,6 +391,7 @@ function L.chart(out,w,top,left,height,expanded)
         local y=y0+i*(y1-y0)/ticks
         local value=math.floor(high-i*step)
         if changes and value==0 then U.rect(x0,y,x1-x0,2,U.tint(.65))
+        elseif theme.styled then U.rect(x0,y,x1-x0,1,U.tint(.26))
         else U.rect(x0,y,x1-x0,1,.47,.64,.79,.16) end
         U.label(21,y-10,45,20,changes and value>0 and "+"..value or value,compact and 12 or 13,"RIGHT",muted)
     end
@@ -369,7 +432,7 @@ function L.chart(out,w,top,left,height,expanded)
                     U.line(startX,sy,x,y,a.c)
                     U.point(startX,sy,5,a.c,false)
                     local close=#curves==2 and curves[1].start and curves[2].start and math.abs(curves[1].start-curves[2].start)*(y1-y0)/(high-low)<22
-                    if not compact then U.label(startX-92,sy-11+(close and (a.key=="cr" and -11 or 11) or 0),82,22,a.start,15,"RIGHT",a.key=="cr" and "ff8273" or L.theme.text) end
+                    if not compact then U.label(startX-92,sy-11+(close and (a.key=="cr" and -11 or 11) or 0),82,22,a.start,15,"RIGHT",a.key=="cr" and crHex or mmrHex) end
                 end
             end
             if single and multi then
@@ -402,7 +465,7 @@ function L.chart(out,w,top,left,height,expanded)
         local c,v=item.a.c,item.p.v
         local label=changes and v>0 and "+"..v or tostring(v)
         U.rect(x1+12,item.y-11,60,22,c[1],c[2],c[3],.15)
-        U.label(x1+12,item.y-11,60,22,label,15,"CENTER",item.a.key=="cr" and "ff8273" or L.theme.text)
+        U.label(x1+12,item.y-11,60,22,label,15,"CENTER",item.a.key=="cr" and crHex or mmrHex)
         U.button(x1+12,item.y-11,60,22,nil,function() L.open(item.p.m) end,nil,nil,(f.trendSkip>0 and "Last visible " or "Latest ")..item.a.key:upper().."\nOpen scoreboard")
     end
 end

@@ -1,10 +1,31 @@
 # Alexstrazsas-Addon 1.0
 
+## Character setups
+
+1. On your main, open **/bg setup** and click **Save setup** outside combat. One setup is stored per character and active specialization.
+2. Log out normally, then sign into an alt on the same WoW account. Choose its specialization first.
+3. Open **/bg setup**. Check **Copy from**, click **Select all** for all compatible categories or choose individual ones, then click **Load setup**. Wait for WoW to finish talent changes. Loading can replace occupied slots and bindings.
+4. If needed, use **Undo last load** on the destination character and spec before loading again. Each load replaces that backup. New macros, talent builds and layouts are retained.
+
+Save again on the source character after updating. Older setups can mix up combat and Housing shortcuts, so the addon skips those old keybinds on clients that separate them. Use unique macro names. Check chat for skipped slot numbers. Clear Mount Journal filters before loading to include all collected mounts available on the destination character.
+
+**Character settings** includes Blizzard's personal resource display. Loading copies the source character's saved choice. Undo restores the previous choice. Save again on the source character if the old setup lacks this setting.
+
+**Copy talents** and **Copy PvP talents** start off. Enable them before loading on the same specialization. Regular builds require at least the source level. WoW can switch action bars when loading a build. The addon reuses a matching build or requests a new one, then waits for confirmation before placing actions. If confirmation times out, check WoW's Talents window. PvP copying attempts unlocked selections and leaves empty source slots alone. Check any warnings, especially after switching builds or undoing a load.
+
+The setup includes standard and stance action slots, readable macros, listed keybinds, the active WoW Edit Mode layout, writable character-specific console settings and this addon's timer profile. Existing account settings are shared. Changed keybinds are saved on the destination character. **Clear extra slots** is off by default and only applies to the same class. Conflicting macro names, unavailable spells and unsupported actions are skipped. Check the status after loading.
+
+If a talent code is available, click **Select code**, press Ctrl+C and use Import in the WoW Talents window. The addon cannot teach abilities, switch class, transfer gear, copy other addons' private settings or restore every client preference. Vehicle and override bars are excluded. Saved setups contain macro text. Keep your SavedVariables file private. Match history exports and release ZIPs do not include these setups.
+
+Open **/bg players** and select **Teammates** or **Opponents**. Wins, losses and win rate are yours. Damage, healing, killing blows (KB), deaths and objectives are the other player's averages. Choose an objective to compare like stats, click a column to sort, or hover a row for sample counts. A recorded zero counts. Missing values are skipped. Draws count toward games played. Solo Shuffle shows confirmed rounds because the scoreboard combines both teams across the lobby.
+
 Open **/bg settings** for **What's new**. Hover over paused modules and gray controls for help. Open a module to preview its appearance or use its test controls. **Defaults** followed by **Reset now?** restores that module's preferences and position while keeping its on/off state. For timers this affects only the selected profile. Go back to cancel.
 
 Two optional switches in **UI Tweaks** start off. **Auto-confirm purchases** accepts the regular currency or token prompt when you buy something. **Skip mail refund warning** accepts loss of refund eligibility for mail attachments. You still press Send. Hold **Alt** while the prompt opens to review it manually. Combat, high-cost warnings and special purchase warnings keep their normal confirmations.
 
 Open **/bg → Settings → UI Tweaks** and click the gear. **Hide all quests** hides quest and profession sections under All Objectives without changing the watch list. It starts off and applies outside combat. Turn it off to restore those sections.
+
+Under **Show action bars on hover**, turn on any of Blizzard's Action Bars 1–8 to make it transparent until you hover over it. The bars stay clickable and keybinds still work. Both Blizzard Edit Mode and **/bg edit** reveal them for positioning. All eight switches start off. Enable the bars in WoW first.
 
 **Loot alerts** has its own switch. Choose **Preview and move** and drag any sample or live reward to place the stack. Right-click to close the preview or dismiss one live reward. Use **Reset position** to return to the left side. Switch off loot alerts to use Blizzard alerts.
 
@@ -13,6 +34,20 @@ This release candidate targets WoW Retail 12.1.7. See [Install](#install) for up
 The overview uses a green crest for Strategist, bronze-orange for Legend and purple for Gladiator. A title requires verified personal completion. Check the rank text to distinguish Gladiator from Elite.
 
 ## Settings
+
+Kitty Pop displays a portrait behind the rating graph. Switch themes to hide it.
+
+Choose **Edit mode** in Settings or type **/bg edit** outside instances and combat. Drag panels, roster headers, loot alerts and **Drop flag** to move them. Positions save when you release the mouse. Right-click **Drop flag** in Edit mode to reset its position. Use **Grid** to align panels. **Timers**, **Flag timers** and **Orb timers** switch objective previews. Preview buttons cannot send chat or drop a flag.
+
+TopTarget follows the selected living player's visible nameplate. Edit mode and arenas use the same configured marker size, independent of nameplate zoom. Clear your target to hide it. Adjust offsets in TopTarget settings. **Done** returns to Settings. **Esc** or **/bg edit** closes the preview. Combat and instance entry end the session. Protected roster frames may wait for combat to finish.
+
+Click an open dropdown again to close it. In Players, classes and specs use class colors. Shared spec names show the class in parentheses.
+
+In **/bg settings → Addon window**, choose Classic, Kitty Pop, Alliance, Horde, Graphite or Weed. Classic shows an icy arena beneath the aurora. Alliance shows a blue and gold harbor fortress. Horde shows a red canyon stronghold. Graphite pairs charcoal panels and a gray heart on Home with a portrait and U.S. flag behind the rating graph. Kitty Pop adds a pixel cat to Home. Weed pairs a neon cannabis leaf on Home and a misty green rating graph with lime CR and violet MMR lines. Choose a theme first, then customize the background and accent independently. Selecting a theme again resets both colors. Use **Reset color** to restore just the background.
+
+Use the six buttons at the top to change brackets. The dropdown beside them switches pages, including Overview and Players. The window starts solid. Use **Settings → Addon window → Transparency** to see through it.
+
+With **Follow the Flag** enabled, click **Drop flag** at its saved position in Warsong Gulch, Twin Peaks or Eye of the Storm. The button stays visible throughout the match, even when you have no flag. Toggle it under **Settings → Follow the Flag → Drop flag button**. Changes during combat take effect after combat.
 
 Click a module's name or gear to configure it. Use its switch to turn it on or off. A bright accent marks active tools.
 

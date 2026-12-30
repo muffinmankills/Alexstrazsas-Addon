@@ -67,12 +67,15 @@ local function icon(p,x,y,s,spec)
 end
 local function panel(x,y,w,h,title)
     U.box(x,y,w,h)
-    T(x+14,y+4,w-24,33,title,19)
+    T(x+14,y+4,w-24,33,title,19,nil,L.theme.styled and ice or nil)
     U.rect(x+10,y+39,w-20,1,U.tint(.28))
 end
 local function stripe(x,y,w,h,i,on)
     if on then U.rect(x,y,w,h,U.tint(.25))
-    elseif i%2==1 then U.rect(x,y,w,h,.58,.72,.79,.055) end
+    elseif i%2==1 then
+        if L.theme.styled then U.rect(x,y,w,h,U.tint(L.theme.light and .11 or .075))
+        else U.rect(x,y,w,h,.58,.72,.79,.055) end
+    end
 end
 function L.open(m,sort)
     f.profileReturn=nil
@@ -96,7 +99,8 @@ local function profile(p,bracket,recordedOn)
     if not key then return end
     if not L.sample and IsShiftKeyDown and IsShiftKeyDown() and
         L.checkLink(p,recordedOn or p.recordedOn) then return end
-    f.inspector={key=key,bracket=bracket or f.b,offset=U.offset,player=p,history=true}
+    f.inspector={key=key,bracket=bracket or f.b,offset=U.offset,player=p,history=true,
+        side=p.recordSide}
     U.offset=0
     L.refresh()
 end
@@ -112,15 +116,28 @@ local function pagination(n,limit,y,board)
     B(x+199,y,64,30,">",function() f[key]=math.min(count,page+1) U.offset=0 L.refresh() end)
     return (page-1)*limit
 end
+local function sortArrow(center,y,descending)
+    for j=0,3 do
+        U.rect(center-4+j,y+(descending and j or 3-j),8-2*j,1,U.tint(1)):SetDrawLayer("ARTWORK",2)
+    end
+end
 local function grid(y,title,rows,cols,render,click,tip)
     y=U.gridY or y
     local width=U.width-40
-    local split=U.slim and (f.performance and 3 or f.tab==2 and 4 or f.tab==3 and 5 or 1) or #cols
-    local header=U.slim and 108 or 77
+    local split=U.slim and (f.performance and 3 or f.tab==2 and 4 or f.tab==3 and (f.playerSide and f.b==1 and 3 or 5) or 1) or #cols
+    local players=f.tab==3 and not f.performance
+    local headerTop=players and 5 or 45
+    local header=headerTop+(U.slim and 63 or 32)
     local step=U.slim and 66 or 34
     local bottom=math.max(830,U.height-20,y+header+step*6+50)
-    panel(20,y,width,bottom-y,title)
-    B(30,y+3,width-20,34,nil,nil,nil,nil,title)
+    if players then
+        U.box(20,y,width,bottom-y)
+        if L.theme.styled then U.rect(21,y+1,width-2,header-2,unpack(L.theme.panel))
+        else U.rect(21,y+1,width-2,header-2,.02,.08,.13,.88) end
+    else
+        panel(20,y,width,bottom-y,title)
+        B(30,y+3,width-20,34,nil,nil,nil,nil,title)
+    end
     local widths,positions={},{}
     local function group(first,last)
         local total=0
@@ -135,13 +152,22 @@ local function grid(y,title,rows,cols,render,click,tip)
     group(1,split)
     if split<#cols then group(split+1,#cols) end
     for i,c in ipairs(cols) do
-        local x,top=positions[i],y+45+(i>split and 31 or 0)
+        local x,top=positions[i],y+headerTop+(i>split and 31 or 0)
         if c[3] then
-            B(x,top,widths[i]-2,28,c[1]..(f.sort==c[3] and (f.desc and " -" or " +") or ""),function()
+            local active=f.sort==c[3]
+            local tip=c[4] or ("Sort by "..c[1]..".")
+            local button=B(x,top,widths[i]-2,28,c[1],function()
                 f.desc=f.sort~=c[3] or not f.desc
                 f.sort=c[3] f.page=1 L.refresh()
-            end,false,13,"Sort by "..c[1]..". Click again to reverse the order.")
-        else T(x+5,top,widths[i]-5,28,c[1],14,nil,ice) end
+            end,false,13,tip.." Click again to reverse the order.")
+            if players then
+                button.skin:Hide()
+                if active then
+                    U.rect(x,top,widths[i]-2,28,U.tint(.18))
+                end
+            end
+            if active then sortArrow(x+widths[i]/2-1,top+(players and 23 or 28),f.desc) end
+        else T(x+5,top,widths[i]-5,28,c[1],14,players and "CENTER" or nil,ice) end
     end
     local limit=math.floor((bottom-y-header-48)/step)
     local start=pagination(#rows,limit,bottom-42)
@@ -152,7 +178,7 @@ local function grid(y,title,rows,cols,render,click,tip)
             stripe(30,top,width-20,step-1,i)
             local values=render(r,top,widths[1])
             for j,w in ipairs(widths) do
-                T(positions[j]+4,top+(j>split and 30 or 0),w-7,33,values[j],14,nil,nil,true)
+                T(positions[j]+4,top+(j>split and 30 or 0),w-7,33,values[j],14,players and "CENTER" or nil,nil,true)
             end
             if click or tip then
                 local row=B(30,top,width-20,step-1,nil,click and function() click(r) end,nil,nil,tip and tip(r))
@@ -160,7 +186,13 @@ local function grid(y,title,rows,cols,render,click,tip)
             end
         end
     end
-    if #rows==0 then T(40,y+header+10,width-40,60,"No matches found. Try clearing a filter or selecting All time.",18,"CENTER",muted,true) end
+    if #rows==0 then
+        local empty=f.tab==3 and f.playerSide and f.b==1 and f.playerMinimum==1
+            and "No confirmed rounds for these filters. Lobby totals alone cannot identify teammates."
+            or f.tab==3 and f.playerSide and "No confirmed results. Lower the minimum or try All time."
+            or "No matches found. Try clearing a filter or selecting All time."
+        T(40,y+header+10,width-40,60,empty,18,"CENTER",muted,true)
+    end
     U.finish(bottom)
 end
 local function summary(s)
@@ -175,10 +207,27 @@ local function playerTip(u)
 end
 local function mapArt(name,x,y,w,h)
     local texture=L.mapTexture(name)
+    -- Images keep their pixel width in a scaled region. Keep the landscape
+    -- and its trim in the same slot even on compact Overview layouts.
+    local ratio=U.layout and U.layout.ratio or 1
+    local width=math.min(w,w*ratio)
+    x=x+(w-width/ratio)/2
+    if L.theme.styled then
+        -- Keep the accent outside the picture, including transparent map art.
+        local function edge(dx,dy,pixels,height)
+            U.rect(x+dx/ratio,y+dy,pixels/ratio,height,unpack(L.theme.trim)):SetDrawLayer("BORDER",1)
+        end
+        edge(0,0,width,1)
+        edge(0,h-1,width,1)
+        edge(0,1,1,h-2)
+        edge(width-1,1,1,h-2)
+        x,y,width,h=x+1/ratio,y+1,width-2,h-2
+    end
     if texture then
-        U.image(x,y,w,h,texture):SetTexCoord(.08,.92,.19,.75)
+        U.image(x,y,width,h,texture,true):SetTexCoord(.08,.92,.19,.75)
     else
-        U.image(x,y,h,h,L.art.."Flag")
+        if L.theme.styled then U.rect(x,y,width/ratio,h,unpack(L.theme.tab)):SetDrawLayer("BORDER",2) end
+        U.image(x+(width-h)/(2*ratio),y,h,h,L.art.."Flag",true)
     end
 end
 local function openStats()
@@ -193,20 +242,29 @@ local function xpBar(x,y,width,height,fraction)
     end
     local inner=width-2
     local fill=inner*math.max(0,math.min(1,fraction))
-    layer(0,0,width,height,0,unpack(L.theme.ink))
-    layer(1,1,inner,height-2,1,.02,.065,.12)
-    layer(1,1,inner,1,2,.01,.03,.06)
-    if fill>0 then
+    local t=L.theme
+    layer(0,0,width,height,0,unpack(t.styled and t.trim or t.ink))
+    if t.styled then
+        layer(1,1,inner,height-2,1,unpack(t.tab))
+        layer(1,1,fill,height-2,2,unpack(t.active))
+    else
+        layer(1,1,inner,height-2,1,.02,.065,.12)
+        layer(1,1,inner,1,2,.01,.03,.06)
+    end
+    if fill>0 and not t.styled then
         U.image(x+1,y+1,fill,height-2,L.art.."RankFill")
     end
+    local r,g,b=.64,.91,1
+    if t.styled then r,g,b=unpack(t.trim) end
     for j=1,9 do
         local pos=x+math.floor(1+inner*j/10)
         local tick=height>=12 and 3 or 1
-        U.rect(pos,y+1,1,tick,.64,.91,1,.68):SetDrawLayer("ARTWORK",2)
-        U.rect(pos,y+height-1-tick,1,tick,.64,.91,1,.68):SetDrawLayer("ARTWORK",2)
+        U.rect(pos,y+1,1,tick,r,g,b,.68):SetDrawLayer("ARTWORK",2)
+        U.rect(pos,y+height-1-tick,1,tick,r,g,b,.68):SetDrawLayer("ARTWORK",2)
     end
     if fill>=2 then
-        U.rect(x+fill-1,y+1,2,height-2,.82,.98,1):SetDrawLayer("ARTWORK",3)
+        if not t.styled then r,g,b=.82,.98,1 end
+        U.rect(x+fill-1,y+1,2,height-2,r,g,b):SetDrawLayer("ARTWORK",3)
     end
 end
 local function rankPercent(fill)
@@ -228,7 +286,11 @@ local function encounterHistory(state,data)
         state.stats=L.inspectPlayer(data,state.key)
         state.revision=L.revision
     end
-    if state.groupedStats~=state.stats then
+    local filtered=state.player and state.player.recordSide
+    if filtered and state.groupedStats~=state.stats then
+        state.groups=L.recordGames(state.stats.games)
+        state.groupedStats=state.stats
+    elseif state.groupedStats~=state.stats then
         local groups={against={},with={},lobby={},unknown={},self={}}
         for _,g in ipairs(state.stats.games) do
             local k=g.side or (g.p.me and "self" or g.m.b==1 and "lobby" or "unknown")
@@ -244,7 +306,8 @@ local function encounterHistory(state,data)
     B(20,78,86,32,"<  Back",function()
         f.inspector=nil U.offset=state.offset L.refresh()
     end)
-    local named=state.stats.named or state.stats.games[1]
+    local named=filtered and (groups[state.side][1] or groups.with[1] or groups.against[1])
+    if not filtered then named=state.stats.named or state.stats.games[1] end
     if not named then T(120,78,w-110,32,"No saved games") U.finish(135) return end
     icon(named.p,120,78,32,true)
     T(162,77,w-280,34,className(named.p,true),19)
@@ -255,7 +318,7 @@ local function encounterHistory(state,data)
     local tabs={{"against","Against"},{"with","Together"},{"lobby","Shuffle"},{"unknown","Unknown side"},{"self","Your games"}}
     local active={}
     for _,tab in ipairs(tabs) do
-        if #groups[tab[1]]>0 then active[#active+1]=tab end
+        if groups[tab[1]] and #groups[tab[1]]>0 then active[#active+1]=tab end
     end
     if not groups[state.side] or #groups[state.side]==0 then state.side=active[1][1] end
     local tabW=math.min(158,math.floor(w/#active))
@@ -269,9 +332,10 @@ local function encounterHistory(state,data)
     local games=groups[state.side]
     local wins,losses,draws=0,0,0
     for _,g in ipairs(games) do
-        if g.m.finished and g.m.result=="Win" then wins=wins+1
-        elseif g.m.finished and g.m.result=="Loss" then losses=losses+1
-        elseif g.m.finished and g.m.result=="Draw" then draws=draws+1 end
+        local outcome=g.round or g.m
+        if g.m.finished and outcome.result=="Win" then wins=wins+1
+        elseif g.m.finished and outcome.result=="Loss" then losses=losses+1
+        elseif g.m.finished and outcome.result=="Draw" then draws=draws+1 end
     end
     local title=state.side=="against" and "Head-to-head" or state.side=="with" and "Games together"
         or state.side=="lobby" and "Shared Shuffle lobbies" or state.side=="self" and "Your games" or "Team unknown"
@@ -296,15 +360,18 @@ local function encounterHistory(state,data)
             x=x+width
         end
         cell(wide and 152 or 120,"Date",m and date(wide and "%d %b %y  %H:%M" or "%d %b %H:%M",m.t))
-        cell(wide and 115 or 92,"Bracket",m and L.brackets[m.b])
+        local rounds=filtered and f.b==1
+        cell(wide and 115 or 92,rounds and "Round" or "Bracket",m and (g.number or L.brackets[m.b]))
         if wide then cell(math.floor(w*.21),"Your character",m and m.char) end
         local mapWidth=right-x-12-(wide and 251 or 100)
         if wide and m then mapArt(m.map,x,y+5,48,27) x=x+56 mapWidth=mapWidth-56 end
         cell(mapWidth,"Map",m and L.mapName(m.map))
-        cell(100,"Your result",m and result(m),"CENTER")
+        cell(100,"Your result",m and result(g.round or m),"CENTER")
         if wide then
-            cell(75,"CR Δ",m and D(m.dc),"CENTER")
-            cell(76,"Time",m and dur(m.seconds),"RIGHT")
+            if not rounds then
+                cell(75,"CR Δ",m and D(m.dc),"CENTER")
+                cell(76,"Time",m and dur(m.seconds),"RIGHT")
+            end
         end
     end
     row(207)
@@ -318,7 +385,7 @@ local function encounterHistory(state,data)
             L.openEncounter(state,m)
         end,nil,nil,"Open scoreboard\n"..m.char.."  /  "..L.mapName(m.map).."\n"..(g.p.spec or ""))
     end
-    T(24,bottom+5,w-200,32,"All brackets  /  All seasons",14,nil,muted)
+    T(24,bottom+5,w-200,32,filtered and (L.brackets[f.b].."  /  Current filters") or "All brackets  /  All seasons",14,nil,muted)
     if pages>1 then
         local function move(d) state.historyPage=page+d U.offset=0 L.refresh() end
         if page>1 then B(right-168,bottom+6,42,30,"<",function() move(-1) end) end
@@ -393,7 +460,7 @@ local function summaryCards(out,top,width)
             U.rect(pos,top+12,1,h-24,U.tint(.35))
             local team=key=="mmr" and a.teamMMR
             T(pos,top+7,col,19,team and "Team MMR" or key:upper(),team and (col>=73 and 12 or 10) or 14,"CENTER",muted)
-            T(pos,top+25,col,28,a[key] or "—",cw>=580 and 23 or wide and 19 or 16,"CENTER",i==1 and "ff8273" or color)
+            T(pos,top+25,col,28,a[key] or "—",cw>=580 and 23 or wide and 19 or 16,"CENTER",i==1 and L.theme.crHex or L.theme.mmrHex)
             T(pos,top+51,col,18,D(m[i==1 and "dc" or "dm"]),13,"CENTER")
         end
         B(25,top+2,cw-8,h-4,nil,function()
@@ -444,9 +511,9 @@ local function summaryCards(out,top,width)
                 xpBar(wide and rankX or x,y+(wide and 20 or 37),wide and cr-goalW-rankX-10 or cr-x-8,8,progress or 1)
             end
             local size=rows==1 and (cw>=580 and 24 or wide and 20 or 17) or lineH>20 and 17 or 14
-            T(cr,y,col,lineH,a and a.cr or "—",size,"CENTER","ff8273")
+            T(cr,y,col,lineH,a and a.cr or "—",size,"CENTER",L.theme.crHex)
             local team=a and a.teamMMR
-            T(mmr,y,col,lineH,team and ("Team "..a.mmr) or a and a.mmr or "—",team and (col>=80 and 14 or 11) or size,"CENTER",accent)
+            T(mmr,y,col,lineH,team and ("Team "..a.mmr) or a and a.mmr or "—",team and (col>=80 and 14 or 11) or size,"CENTER",L.theme.mmrHex)
             if a then
                 B(x,y,20+cw-x-5,lineH,nil,function()
                     local p=a.points[1]
@@ -513,7 +580,7 @@ local function overview(out,maps)
             local y=chartY+47+(i-1)*60
             T(x,y,44,30,size.."v"..size,16,nil,ice)
             T(x+44,y,chartW-68,30,a and (a.n.." games    "..a.w.." W    "..a.l.." L    "..pct(a.rate)) or "No results",14)
-            U.rect(x,y+33,chartW-24,6,.06,.14,.23)
+            U.rect(x,y+33,chartW-24,6,unpack(L.theme.tab))
             if a and a.w>0 then U.rect(x,y+33,(chartW-24)*a.w/a.n,6,unpack(L.theme.ink)) end
         end
         if partial>0 then T(x,chartY+163,chartW-24,32,partial.." partial rosters excluded",13,nil,muted) end
@@ -534,9 +601,16 @@ local function overview(out,maps)
             local y=251+(i-1)*mapStep
             mapArt(a.name,937,y+2,54,mapStep-5)
             local label=a.name=="The Battle for Gilneas" and "Battle for Gilneas" or a.name
-            T(998,y,142,mapStep-1,label,14,nil,a.n>0 and "ffffff" or muted)
+            T(998,y,142,mapStep-1,label,14,nil,a.n==0 and muted or nil,true)
             T(1140,y,55,mapStep-1,a.w.."/"..a.l,mapW<320 and 12 or 14,"CENTER",muted)
-            T(1195,y,54,mapStep-1,pct(a.n>0 and a.rate),mapW<320 and 13 or 16,"RIGHT",a.n>0 and accent or muted)
+            T(1195,y,54,mapStep-1,pct(a.n>0 and a.rate),mapW<320 and 13 or 16,"RIGHT",a.n>0 and (L.theme.styled and ice or accent) or muted)
+            if L.theme.styled and a.n>0 and a.rate then
+                local line=y+mapStep-4
+                U.rect(1202,line,47,2,unpack(L.theme.tab))
+                if a.rate>0 then
+                    U.rect(1202,line,47*a.rate/100,2,unpack(L.theme.trim)):SetDrawLayer("BORDER",1)
+                end
+            end
             B(934,y,315,mapStep-1,nil,function() f.map=a.name f.tab=2 L.changed() end,nil,nil,a.name.."\n"..summary(a).."\nClick to view matches on this map.")
         end
     end
@@ -670,7 +744,7 @@ local function boardColumns(m,width,bg)
             local y=198+offset
             B(x,y,c.w,28,c.label,function() sortBoard(key) end,active,13,
                 "Sort by "..c.tip..(active and f.boardDesc and " (ascending)" or " (descending)"))
-            if active then U.rect(x+4,y+29,c.w-8,2,unpack(L.theme.ink)) end
+            if active then sortArrow(x+c.w/2,y+28,f.boardDesc) end
             x=x+span
         end
     end
@@ -702,7 +776,7 @@ local function detail(m)
         end
         L.refresh()
     end)
-    T(150,73,width-128,37,(m.map or "Unknown").."   "..result(m).."   "..dur(m.seconds).."   "..date("%d %b %Y  %H:%M",m.t).."   "..m.char,U.slim and 15 or 19)
+    T(150,73,width-136,37,L.mapName(m.map).."   "..result(m).."   "..dur(m.seconds).."   "..date("%d %b %Y  %H:%M",m.t).."   "..m.char,U.slim and 15 or 19,nil,nil,true)
     local function range(a,b,d) return (a or "—").."  >  "..(b or "—").."   "..D(d) end
     if m.b~=6 then
         local mmr="MMR    "..range(m.pre,m.mmr,m.dm)
@@ -710,7 +784,7 @@ local function detail(m)
             mmr=(m.mmr and mmr.."     " or "").."Team MMR   "..(L.teamMMR(m,m.arenaSide) or "—")..
                 "     Enemy   "..(L.teamMMR(m,1-m.arenaSide) or "—")
         end
-        T(31,112,width-22,32,"CR    "..range(m.before,m.cr,m.dc).."        "..mmr,16,nil,ice)
+        T(31,112,width-22,32,"CR    "..range(m.before,m.cr,m.dc).."        "..mmr,16,nil,ice,true)
     end
     local title=not m.finished and "Incomplete match" or #m.players==0 and "Scoreboard unavailable" or "Final Scoreboard"
     if m.finished and m.b~=1 and #m.players>0 and not L.rosterSize(m) then title="Partial roster  /  "..#m.players.." players recorded" end
@@ -719,7 +793,7 @@ local function detail(m)
     local limit=U.slim and 6 or 16
     local start=pagination(#rows,limit,796,true)
     if f.boardSort then
-        B(U.width-185,158,151,29,f.boardDesc and "High to low" or "Low to high",function()
+        B(U.width-185,158,151,29,"Reset sort",function()
             f.boardSort,f.boardPage=nil,1 L.refresh()
         end,true,13,"Restore original scoreboard order")
     end
@@ -817,20 +891,20 @@ local function performance(out)
     end)
     T(177,75,1060,34,"Performance    /    "..(f.scope or L.brackets[f.b]),20)
     panel(20,122,1240,180,"Results     "..s.n.." matches     "..s.w.." wins     "..s.l.." losses     "..s.draw.." draws     "..pct(s.rate))
-    T(37,169,1190,30,"Current / best win streak     "..s.ws.." / "..s.bw.."         Loss streak     "..s.ls.." / "..s.bl.."          Average duration     "..dur(s.durationAvg),16)
+    T(37,169,1190,30,"Streaks (current / best)     Wins  "..s.ws.." / "..s.bw.."     Losses  "..s.ls.." / "..s.bl.."     Avg. time  "..dur(s.durationAvg),16,nil,nil,true)
     if f.scope then
-        T(37,207,1180,32,"Includes all selected brackets. Choose one bracket for rating statistics.",16,nil,ice)
+        T(37,207,1180,32,"Choose a bracket to see rating changes.",16,nil,ice)
     elseif f.b~=6 then
-        T(37,201,1190,30,"Average win    CR  "..D(s.dcWinAvg).."   MMR  "..D(s.dmWinAvg).."          Average loss    CR  "..D(s.dcLossAvg).."   MMR  "..D(s.dmLossAvg),16)
+        T(37,201,1190,30,"Avg. per win    CR  "..D(s.dcWinAvg).."   MMR  "..D(s.dmWinAvg).."     Avg. per loss    CR  "..D(s.dcLossAvg).."   MMR  "..D(s.dmLossAvg),16,nil,nil,true)
         T(37,236,1190,30,"Peak CR   "..(s.crPeak or "—").."       Peak MMR   "..(s.mmrPeak or "—").."       Net CR   "..D(s.dc).."       Net MMR   "..D(s.dm),16)
     end
     local shuffle=f.b==1 and not f.scope
     if not f.scope and f.b~=6 then
         local function mean(n) return n and math.floor(n+.5) or "—" end
-        local line=shuffle and ("Completed lobbies     Rounds    "..s.rw.." W   "..s.rl.." L     "..pct(s.rr).."      ") or ""
+        local line=shuffle and ("Rounds    "..s.rw.." W   "..s.rl.." L     "..pct(s.rr).."      ") or ""
         if s.personalMMRAvg then line=line.."Avg MMR   "..mean(s.personalMMRAvg).."      " end
         if s.groupMMRAvg then line=line.."Avg team MMR   "..mean(s.groupMMRAvg) end
-        T(37,266,1180,29,line,16,nil,accent)
+        T(37,266,1180,29,line,16,nil,accent,true)
     end
     U.region()
     grid(313,"By specialization",L.list(out.specs,"n",true),{{"Spec",285},{"Matches",130},{"Wins",120},{"Losses",120},{"Draws",120},{"Win %",120},{"Avg time",145},{shuffle and "Rounds %" or "",150}},
@@ -839,6 +913,12 @@ end
 
 -- The catalog must not retain a deleted or replaced match database.
 local filterCache=setmetatable({},{__mode="k"})
+local function addSpec(set,spec,class)
+    if not spec or spec=="" then return end
+    local choices=set[spec] or {}
+    choices[class or ""]=true
+    set[spec]=choices
+end
 local function filterSets(data)
     -- These choices are independent of result, dates, season and search.
     -- Keep only the current catalog, including the selected character's specs.
@@ -853,15 +933,16 @@ local function filterSets(data)
     local sets={char={},map={},spec={},class={},enemySpec={},season={}}
     for _,name in ipairs(L.mapsFor(f.scope and (f.scope=="Arenas" and 1 or 5) or f.b)) do sets.map[name]=true end
     for _,m in ipairs(data) do
-        sets.char[m.char]=true
+        if m.char then sets.char[m.char]=true end
         if L.inBracket(m.b,f) then
             sets.map[L.mapName(m.map)]=true
             if m.season then sets.season[m.season]=true end
-            if m.spec and (not next(f.chars) or f.chars[m.char]) then sets.spec[m.spec]=true end
+            if m.spec and (not next(f.chars) or f.chars[m.char]) then addSpec(sets.spec,m.spec,L.recorderClass(m)) end
             if f.tab==3 then
                 for _,p in ipairs(m.players) do
-                    if p.class then sets.class[p.class]=true end
-                    if p.spec then sets.enemySpec[p.spec]=true end
+                    local class=L.filterClass(p.class,p.spec)
+                    if class~="" then sets.class[class]=true end
+                    addSpec(sets.enemySpec,p.spec,class)
                 end
             end
         end
@@ -869,6 +950,53 @@ local function filterSets(data)
     filterCache[data]=single and {n=#data,revision=L.revision,b=f.b,scope=f.scope,
         char=selected,players=players,sets=sets} or nil
     return sets
+end
+local longNames={DEMONHUNTER="Demon Hunter",DEATHKNIGHT="Death Knight"}
+local function prettyName(name)
+    if name:upper()~=name then return name end
+    return (name:lower():gsub("%f[%a]%a",string.upper))
+end
+local function classLabel(token)
+    if token=="" then return "Unknown" end
+    return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or longNames[token] or prettyName(token)
+end
+-- Keep localized labels and color escapes out of the stored filter keys.
+local function playerFilter(x,y,w,key,title,set)
+    local options,values,rows={title},{},{}
+    local selected=f[key] or title
+    local subkey=key.."Class"
+    local function add(name,class,label,shared)
+        local text=className({class=class,name=label},true)
+        rows[#rows+1]={label=label,text=text}
+        values[text]={name=name,class=shared and class or nil}
+        if f[key]==name and (not shared or f[subkey]==class) then selected=text end
+    end
+    for name,classes in pairs(set) do
+        if key=="class" then
+            add(name,name,classLabel(name))
+        else
+            local shared=next(classes,next(classes))~=nil
+            for class in pairs(classes) do
+                if key~="enemySpec" or not f.class or f.class==class then
+                    local label=prettyName(name)
+                    if shared then label=label.." ("..classLabel(class)..")" end
+                    add(name,class,label,shared)
+                end
+            end
+        end
+    end
+    table.sort(rows,function(a,b) return a.label<b.label end)
+    for _,row in ipairs(rows) do options[#options+1]=row.text end
+    U.choose(x,y,w,selected,options,function(v)
+        local item=values[v]
+        local value=item and item.name
+        if key=="class" then
+            if value~=f.class then f.enemySpec,f.enemySpecClass=nil,nil end
+        else
+            f[subkey]=item and item.class
+        end
+        f[key]=value
+    end)
 end
 local function filters(data,out)
     out.filterSets=out.filterSets or filterSets(data)
@@ -898,12 +1026,14 @@ local function filters(data,out)
     for i=#seasons,1,-1 do periods[#periods+1]="Season "..seasons[i] end
     local unavailable=f.period=="This season" and not L.sample and (not out.season or out.season<=0)
     U.choose(231,78,161,unavailable and "Season unavailable" or f.period,periods,function(v) f.period=v f.season=tonumber(v:match("^Season (%d+)")) end)
-    choose(400,78,156,"spec","All specs")
+    playerFilter(400,78,156,"spec","All specs",sets.spec)
     choose(564,78,182,"map","All maps")
     if wrap then U.region(754,78,506,20,120,width) end
     choose(754,78,171,"result","All results",{"Win","Loss","Draw","Incomplete"})
     if f.scope then
         B(933,78,207,33,"This bracket",function() L.setScope(nil) L.changed() end)
+    elseif f.tab==3 and f.b~=6 then
+        U.input(933,78,207,f.search,"Name + Enter",function(v) f.search=v end)
     elseif f.b~=6 then
         for i,key in ipairs({"cr","mmr"}) do
             B(933+(i-1)*106,78,101,33,key:upper(),function()
@@ -917,8 +1047,17 @@ local function filters(data,out)
     U.region()
     U.gridY=wrap and 166 or 124
     if f.tab==1 then return end
-    U.region(20,121,U.slim and 617 or 1240,20,U.gridY,width)
-    U.input(20,121,246,f.search,"Player name + Enter",function(v) f.search=v end)
+    if f.tab==3 then
+        if f.b==6 then
+            U.input(20,U.gridY,width,f.search,"Name + Enter",function(v) f.search=v end)
+            U.gridY=U.gridY+42
+        end
+        if not f.morePlayers then return end
+        U.region(274,121,U.slim and 360 or 773,20,U.gridY,width)
+    else
+        U.region(20,121,U.slim and 617 or 1240,20,U.gridY,width)
+        U.input(20,121,246,f.search,"Player name + Enter",function(v) f.search=v end)
+    end
     for i,k in ipairs({"from","to"}) do
         U.input(274+(i-1)*184,121,176,f[k],k.." YYYY-MM-DD",function(v)
             if v=="" then f[k]=nil
@@ -933,8 +1072,8 @@ local function filters(data,out)
         U.region(645,121,402,20,U.gridY,width)
     end
     if f.tab==3 then
-        choose(645,121,195,"class","All classes")
-        choose(850,121,197,"enemySpec","Player specs")
+        playerFilter(645,121,195,"class","All classes",sets.class)
+        playerFilter(850,121,197,"enemySpec","Player specs",sets.enemySpec)
     elseif f.tab==4 then
         U.choose(650,121,188,"Minimum   "..f.min,{1,3,5,10,20,50},function(v) f.min=v end)
         choose(848,121,199,"side","Both sides",{"With","Against"})
@@ -954,19 +1093,100 @@ local function filters(data,out)
     end
 end
 
+local function avgText(v)
+    if v==nil then return "—" end
+    if v>=1000 then return short(v) end
+    return (("%.2f"):format(v):gsub("0+$",""):gsub("%.$",""))
+end
+local function recordTip(row)
+    local s=row.stats
+    local lines={row.name,f.playerSide=="with" and "Your record together" or "Your record against",summary(s)}
+    if f.b==1 then
+        lines[#lines+1]="Confirmed rounds only. Lobby totals cannot be split by side."
+    else
+        lines[#lines+1]=" "
+        lines[#lines+1]="Their averages  /  Games reporting each stat"
+        local function stat(label,value,count)
+            if count then lines[#lines+1]=label.."    "..avgText(value).."    ("..count..")" end
+        end
+        stat("Damage",s.damageAvg,s.damageN)
+        stat("Healing",s.healingAvg,s.healingN)
+        stat("Killing blows",s.kbAvg,s.kbN)
+        stat("Deaths",s.deathsAvg,s.deathsN)
+        local names={}
+        for name in pairs(s.objectives or {}) do names[#names+1]=name end
+        table.sort(names)
+        for _,name in ipairs(names) do
+            local a=s.objectives[name]
+            stat(name,a.value/a.valueN,a.valueN)
+        end
+    end
+    lines[#lines+1]=clickHint()
+    return table.concat(lines,"\n")
+end
 local function directory(out)
+    local y,w=U.gridY,U.width-40
+    local side=f.playerSide
+    local tabWidth=math.min(137,(w-130)/3)
+    for i,item in ipairs({{nil,"All players"},{"with","Teammates"},{"against","Opponents"}}) do
+        local key=item[1]
+        B(20+(i-1)*tabWidth,y,tabWidth-5,33,item[2],function()
+            f.playerSide,f.sort,f.page,U.offset=key,nil,1,0
+            L.refresh()
+        end,key==side,14)
+    end
+    U.gridY=y+41
+    local extra=f.from or f.to or f.class or f.enemySpec
+    B(20+w-128,y,128,33,f.morePlayers and "Hide filters" or extra and "Filters active" or "More filters",function()
+        f.morePlayers=not f.morePlayers
+        U.offset=0 L.refresh()
+    end,extra~=nil,14,"Filter by dates, player class or specialization.")
+    if side then
+        local minimum=f.playerMinimum or 1
+        local rows,names,selected=L.playerRecords(out,side,minimum,f.playerObjective,f.sort,f.desc)
+        local x=20+tabWidth*3
+        local right=20+w-135
+        if right-x<130 or (selected and right-x<346) then
+            x,y,right=20,y+41,20+w
+            U.gridY=U.gridY+41
+        end
+        U.choose(x,y,130,"Min. "..minimum,{1,2,3,5,10,20,50},function(v) f.playerMinimum=v end)
+        if selected then
+            U.choose(x+136,y,math.min(340,right-x-136),"Objective  /  "..selected,names,function(v) f.playerObjective=v end)
+        end
+        local shuffle=f.b==1
+        local cols={{"Player",237,"name"},{"Spec",110,"spec"},{shuffle and "Rounds" or "Games",82,"n"},
+            {"Wins",68,"w"},{"Losses",76,"l"},{"Win %",80,"rate",shuffle and "Your win rate by confirmed round." or "Your win rate in these games."}}
+        if shuffle then cols[7]={"Draws",82,"draw"}
+        else
+            cols[7]={"Damage",102,"damageAvg","Their average damage per game."}
+            cols[8]={"Healing",102,"healingAvg","Their average healing per game."}
+            cols[9]={"KB",55,"kbAvg","Their average killing blows per game."}
+            cols[10]={"Deaths",79,"deathsAvg","Their average deaths per game."}
+            if selected then cols[11]={"Objective",104,"objectiveAvg","Their average per game for "..selected.."."} end
+        end
+        grid(166,nil,rows,cols,function(p,top,firstWidth)
+            icon(p,36,top+5,23,true)
+            T(66,top,firstWidth-36,33,className(p,true),14)
+            return {"",p.spec,p.n,p.w,p.l,pct(p.rate),shuffle and p.stats.draw or avgText(p.damageAvg),
+                avgText(p.healingAvg),avgText(p.kbAvg),avgText(p.deathsAvg),avgText(p.objectiveAvg)}
+        end,profile,recordTip)
+        return
+    end
     local rows=L.sorted(out,"players",f.sort or "n",not f.sort or f.desc)
-    local avg=f.b~=6 and f.b~=1 and "    Avg CR" or ""
-    grid(166,L.sample and "Players" or "Players    /    Right-click to open CheckPvP",rows,
-        {{"Player",232,"name"},{"Spec",124,"spec"},{"Seen",65,"n"},{"First",95,"first"},{"Last",95,"last"},{"With   W-L   %"..avg,248},{"Against   W-L   %"..avg,340}},
+    grid(166,nil,rows,{
+        {"Player",242,"name"},{"Spec",118,"spec"},{"Seen",66,"n"},{"First",92,"first"},{"Last",92,"last"},
+        {"With win %",120,"withRate","Your win rate as teammates."},{"With W-L",100},
+        {"Against win %",145,"againstRate","Your win rate as opponents."},{"Against W-L",116}},
         function(p,y,firstWidth)
-            local function rec(a)
-                if a.n==0 and f.b==1 then return "—" end
-                return a.n.."     "..a.w.."-"..a.l.."    "..pct(a.rate)..(f.b~=6 and f.b~=1 and "    "..D(a.dcAvg) or "")
+            local function record(s)
+                if s.n==0 then return "—" end
+                return s.w.." - "..s.l
             end
             icon(p,36,y+5,23)
             T(66,y,firstWidth-36,33,className(p,true),14)
-            return {"",p.spec,p.n,date("%d %b %y",p.first),date("%d %b %y",p.last),rec(p.with),rec(p.against)}
+            return {"",p.spec,p.n,date("%d %b %y",p.first),date("%d %b %y",p.last),
+                pct(p.with.rate),record(p.with),pct(p.against.rate),record(p.against)}
         end,profile,playerTip)
 end
 local function history(out)
@@ -1010,6 +1230,7 @@ local function breakdown(out)
 end
 
 function L.changed()
+    local keepRate=f.tab==3 and (f.sort=="rate" or f.sort=="withRate" or f.sort=="againstRate") and f.sort
     f.trendSkip=0
     f.trendFocus=nil
     f.expandedTrend=nil
@@ -1019,6 +1240,7 @@ function L.changed()
     U.offset=0
     f.mapPage,f.ratingPage=1,1
     f.group,f.page,f.sort,f.selected,f.detail,f.performance,f.confirm=1,1,nil,nil,nil,nil,nil
+    if keepRate then f.sort=keepRate end
     L.refresh()
 end
 function L.toggleSample()
@@ -1035,6 +1257,50 @@ function L.home()
     f.tab,f.settings,f.cr,f.mmr=1,nil,true,true
     L.changed()
 end
+local bracketOrder={5,1,2,3,4,6}
+local function navigation(w)
+    local compact=w<(L.sample and 1000 or 900)
+    local pageW=compact and math.min(178,math.floor(w*.24)) or math.min(202,math.floor(w*.19))
+    local controls=w-(compact and 134 or 158)
+    local sampleW=L.sample and not compact and 108 or 0
+    local pageX=controls-pageW-sampleW-10
+    U.home(14,L.home)
+    local left,span=66,pageX-76
+    local unit=span/(compact and 3 or 6)
+    local x=left
+    for i,b in ipairs(bracketOrder) do
+        local second=compact and i>3
+        if compact and i==4 then x=left end
+        local weight=compact and 1 or b==1 and 1.42 or b==6 and 1.18 or .85
+        local width=unit*weight
+        local title=compact and b==1 and "Shuffle" or L.brackets[b]
+        B(x,compact and (second and 34 or 4) or 15,width-4,compact and 27 or 40,title,function()
+            if f.b~=b or f.scope then
+                f.b=b
+                L.resetBracket()
+            end
+            f.settings=nil
+            L.changed()
+        end,not f.scope and f.b==b,compact and 13 or 15,
+            b==4 and "Rated battlegrounds" or b==5 and "Battleground Blitz" or L.brackets[b])
+        x=x+width
+    end
+    U.choose(pageX,15,pageW,L.tabs[f.tab],L.tabs,function(name)
+        for i,value in ipairs(L.tabs) do if name==value then L.switchTab(i) break end end
+        f.settings=nil
+    end,true)
+    local row=L.sample and compact
+    if L.sample then
+        B(compact and controls or controls-sampleW,row and 34 or 15,row and 119 or sampleW-6,
+            row and 27 or 40,"Exit test",L.toggleSample,true,14,"Return to your saved matches.")
+    end
+    B(controls,row and 4 or 15,compact and 81 or 94,row and 27 or 40,"Settings",function()
+        f.toolsPage=nil f.settings=not f.settings L.changed()
+    end,f.settings,14)
+    B(w-(compact and 47 or 57),row and 4 or 15,compact and 32 or 40,row and 27 or 40,
+        "|cff"..accent.."X|r",function() U.root:Hide() end,false,17,"Close")
+    U.rect(15,64,w-30,1,U.tint(.36))
+end
 function L.refresh()
     if not U.root or not U.root:IsShown() then return end
     if U.dragging then U.redraw=true return end
@@ -1042,29 +1308,7 @@ function L.refresh()
     U.clear()
     if U.transfer then U.transfer:Hide() end
     U.gridY=nil
-    local w=U.width
-    local nav=w>=720 and 132 or 72
-    if w>=720 then
-        local crest=U.image(20,7,52,52,L.art.."Crest")
-        crest:SetDesaturated(true)
-        crest:SetVertexColor(unpack(L.theme.ink))
-    end
-    U.home(nav-52,L.home)
-    local space=L.sample and (w<1150 and 78 or 172) or 0
-    local navW=math.min(202,(w-nav-space-184)/2)
-    if L.sample then B(w-164-space,19,space-6,35,w<1150 and "Exit test" or "Sample data  /  Exit",L.toggleSample,true) end
-    B(w-163,19,91,35,"Settings",function() f.toolsPage=nil f.settings=not f.settings L.changed() end,f.settings)
-    B(w-65,19,45,35,"|cff"..accent.."X|r",function() U.root:Hide() end,false,18)
-    U.rect(15,64,w-30,1,U.tint(.36))
-    U.choose(nav,15,navW,f.scope or L.brackets[f.b],L.brackets,function(name)
-        for i,value in ipairs(L.brackets) do if name==value then f.b=i break end end
-        L.resetBracket()
-        f.settings=nil
-    end,true)
-    U.choose(nav+navW+9,15,navW,L.tabs[f.tab],L.tabs,function(name)
-        for i,value in ipairs(L.tabs) do if name==value then L.switchTab(i) break end end
-        f.settings=nil
-    end,true)
+    navigation(U.width)
     U.body()
     if f.settings then L.settings() return end
     if f.inspector then

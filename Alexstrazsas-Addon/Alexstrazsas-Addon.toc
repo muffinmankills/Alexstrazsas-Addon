@@ -22,4 +22,5 @@ Loot.lua
 Utilities.lua
 Objectives.lua
 Roster.lua
+Setups.lua
 Main.lua

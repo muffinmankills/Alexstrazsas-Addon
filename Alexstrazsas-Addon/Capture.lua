@@ -139,6 +139,30 @@ local function player(info,b,victory)
     return p
 end
 
+-- Blitz teams are fixed for the match. Retain only our verified scoreboard
+-- side in case the instance unloads before the final board is readable.
+local function rememberBlitzSide(m)
+    if not m or m.b~=5 or m.finished or m.scoreSide~=nil or not m.guid then return end
+    local function readSide(info)
+        if type(info)=="table" and str(info.guid)==m.guid then
+            local team=integer(info.faction)
+            if team==0 or team==1 then return team end
+        end
+    end
+    local function side(info)
+        local ok,team=pcall(readSide,info)
+        if ok then return team end
+    end
+    m.scoreSide=side(call(P.GetScoreInfoByPlayerGuid,m.guid))
+    if m.scoreSide~=nil then return end
+    local count=integer(call(GetNumBattlefieldScores))
+    if not count or count>80 then return end
+    for i=1,count do
+        m.scoreSide=side(call(P.GetScoreInfo,i))
+        if m.scoreSide~=nil then return end
+    end
+end
+
 local function scores(m)
     local count=num(call(GetNumBattlefieldScores))
     if not count or count<1 or count>80 then return end
@@ -723,6 +747,7 @@ function L.capture(event,winner,duration)
         end
     end
     if event=="UPDATE_BATTLEFIELD_SCORE" or event=="PLAYER_REGEN_ENABLED" then
+        if event=="UPDATE_BATTLEFIELD_SCORE" then rememberBlitzSide(current) end
         -- A final score or combat exit may be the only completion signal.
         if current and not current.finished and call(P.IsMatchComplete) then
             current.finished=true
@@ -776,6 +801,7 @@ function L.capture(event,winner,duration)
     end
     local m=current or begin()
     if not m then return end
+    if event=="PVP_MATCH_COMPLETE" then rememberBlitzSide(m) end
     if event=="PVP_MATCH_COMPLETE" or call(P.IsMatchComplete) then
         if not m.finished then L.revision=(L.revision or 0)+1 end
         m.finished=true

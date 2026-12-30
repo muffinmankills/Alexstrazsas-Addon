@@ -20,10 +20,21 @@ function U.tint(alpha)
     local c=L.theme.ink
     return c[1],c[2],c[3],alpha
 end
+function U.applyOpacity()
+    if not U.root then return end
+    -- Only the window background fades. Text and controls stay at full opacity.
+    local solid=L.options.opaque==true
+    local bg=L.theme.bg
+    U.root:SetBackdropColor(bg[1],bg[2],bg[3],solid and 1 or .61)
+    U.root:SetBackdropBorderColor(U.tint(solid and 1 or .48))
+end
 function U.clear()
     U.menu:Hide()
     local c=L.theme.ink
-    U.root:SetBackdropBorderColor(c[1],c[2],c[3],.48)
+    U.applyOpacity()
+    local t=L.theme
+    if t.styled then U.menu:SetBackdropColor(unpack(t.panel))
+    else U.menu:SetBackdropColor(.015,.042,.084,1) end
     U.menu:SetBackdropBorderColor(c[1],c[2],c[3],.58)
     U.indicator:SetColorTexture(c[1],c[2],c[3],.78)
     -- Pooled frames live for the whole session. Release closures referring
@@ -64,8 +75,11 @@ function U.box(x,y,w,h,active)
         a:SetFrameLevel(U.anchor:GetFrameLevel()+1)
         return a
     end)
-    p:SetBackdropColor(.018,.049,.095,.40)
-    local c=L.theme.ink
+    local t=L.theme
+    if t.styled then
+        p:SetBackdropColor(t.panel[1],t.panel[2],t.panel[3],t.light and .8 or .68)
+    else p:SetBackdropColor(.018,.049,.095,.40) end
+    local c=t.trim
     p:SetBackdropBorderColor(c[1],c[2],c[3],active and .70 or .34)
     return place(p,x,y,w,h)
 end
@@ -86,6 +100,25 @@ local function fitText(text,space,size,font)
         size=size-1
     end
 end
+-- Bright class and result colors need a darker shade on light paper.
+local function shade(hex)
+    local cache=L.theme.colors
+    if not cache[hex] then
+        local r,g,b=L.rgb(hex)
+        local k=255*math.min(1,.32/math.max(.01,.21*r+.72*g+.07*b))
+        cache[hex]=("|cff%02x%02x%02x"):format(math.floor(k*r),math.floor(k*g),math.floor(k*b))
+    end
+    return cache[hex]
+end
+local function readable(font,text)
+    local t=L.theme
+    font:SetTextColor(unpack(t.foreground))
+    font:SetShadowOffset(t.light and 0 or 1,t.light and 0 or -1)
+    if t.light and type(text)=="string" then
+        return (text:gsub("|c[fF][fF](%x%x%x%x%x%x)",shade))
+    end
+    return text
+end
 function U.label(x,y,w,h,text,size,align,color,fit)
     local a=take("font",function()
         local t=U.layer:CreateFontString(nil,"OVERLAY")
@@ -98,7 +131,7 @@ function U.label(x,y,w,h,text,size,align,color,fit)
     if a.previewTint then a:SetTextColor(1,1,1,1) a.previewTint=nil end
     a:SetJustifyH(align or "LEFT")
     text=tostring(text or "—")
-    a:SetText(color and ("|cff"..color..text.."|r") or text)
+    a:SetText(readable(a,color and ("|cff"..color..text.."|r") or text))
     place(a,x,y,w,h)
     if fit or L.f.settings then fitText(a,a:GetWidth()-3,size or 15) end
     return a
@@ -112,17 +145,22 @@ local function tintArt(t,enabled)
         t:SetVertexColor(1,1,1)
     end
 end
-function U.image(x,y,w,h,path)
-    local t=take("image",function() return U.layer:CreateTexture(nil,"ARTWORK") end)
+function U.image(x,y,w,h,path,thumbnail)
+    local t=take(thumbnail and "thumbnail" or "image",function() return U.layer:CreateTexture(nil,"ARTWORK") end)
     t:SetDrawLayer("ARTWORK",0)
     t:SetTexture(path)
-    tintArt(t,path==L.art.."RankFill")
+    if thumbnail then
+        t:SetAlpha(1)
+        t:SetDesaturated(false)
+        t:SetVertexColor(1,1,1,1)
+    else tintArt(t,path==L.art.."RankFill") end
     t:SetTexCoord(0,1,0,1)
     if U.layout then w=w/U.layout.ratio end
     return place(t,x,y,w,h)
 end
 function U.rect(x,y,w,h,r,g,b,a)
     local t=take("rect",function() return U.layer:CreateTexture(nil,"BACKGROUND") end)
+    if t.plotFade then t:SetVertexColor(1,1,1,1) t.plotFade=nil end
     t:SetDrawLayer("BACKGROUND",0)
     t:SetColorTexture(r,g,b,a or 1)
     return place(t,x,y,w,h)
@@ -170,6 +208,8 @@ local function makeButton(parent)
     local a=CreateFrame("Button",nil,parent,"BackdropTemplate")
     a.skin=a:CreateTexture(nil,"BACKGROUND")
     a.skin:SetAllPoints()
+    -- Sample the straight interior of Tab and Active, excluding corner art.
+    a.skin:SetTexCoord(.0625,.9375,.03125,.96875)
     a.skin:Hide()
     local hl=a:CreateTexture(nil,"HIGHLIGHT")
     hl:SetAllPoints()
@@ -185,7 +225,9 @@ local function makeButton(parent)
     a:RegisterForClicks("LeftButtonUp")
     L.watchScript(a,"OnClick","UI",function(self,button)
         GameTooltip:Hide()
+        local closing=U.menu:IsShown() and U.menu.owner==self
         U.menu:Hide()
+        if closing then return end
         if button=="RightButton" then
             if self.rightAction then self.rightAction() end
             return
@@ -193,6 +235,113 @@ local function makeButton(parent)
         if self.action then self.action() end
     end)
     return a
+end
+-- Shared palette for the module rail, switches and per-module toggle buttons.
+local whiteTrack={1,1,1}
+local pinkTrack={1,.41,.67}
+local roseEdge={.72,.17,.42}
+local roseText={.27,.055,.15}
+local defaultOff={.23,.29,.36}
+local defaultOn={.14,.74,.45}
+local defaultMark={.24,.87,.53}
+local defaultMuted={.32,.39,.45}
+function U.switchColors(on)
+    local t=L.theme
+    if L.options.style=="Kitty Pop" then
+        local track=on and pinkTrack or whiteTrack
+        return track,on and whiteTrack or pinkTrack,roseEdge,track
+    elseif t.styled then
+        return on and t.active or t.tab,on and t.trim or t.foreground,on and t.trim or t.ink,on and t.trim or t.tab
+    end
+    local mark=on and defaultMark or defaultMuted
+    return on and defaultOn or defaultOff,whiteTrack,mark,mark
+end
+local function skin(a,active)
+    local t=L.theme
+    if t.styled then
+        a.skin:SetDesaturated(false)
+        a.skin:SetVertexColor(1,1,1)
+        a.skin:SetColorTexture(unpack(active and t.active or t.tab))
+        if not a.trim then
+            a.trim=a:CreateTexture(nil,"ARTWORK")
+            a.trim:SetPoint("BOTTOMLEFT",0,0)
+            a.trim:SetPoint("BOTTOMRIGHT",0,0)
+            a.trim:SetHeight(2)
+        end
+        a.trim:SetColorTexture(unpack(t.trim))
+        a.trim:SetShown(active==true)
+    else
+        if a.trim then a.trim:Hide() end
+        a.skin:SetTexture(L.art..(active and "Active" or "Tab"))
+        tintArt(a.skin,active)
+    end
+end
+-- One reusable pixel kitty, drawn in horizontal runs at two UI pixels per cell.
+local function kitty(parent)
+    local face=CreateFrame("Frame",nil,parent)
+    face:SetSize(36,30)
+    face:SetPoint("CENTER")
+    local colors={k={.29,.10,.23},w={1,1,1},p={1,.65,.78},b={1,.15,.48}}
+    local rows={
+        "...kk........kk...",
+        "..kwwk......kwwk..",
+        "..kpwwkkkkkkwwpk..",
+        "..kppwwwwwwbbwbbk.",
+        "..kwwwwwwwwbbbbk..",
+        ".kwwwwwwwwwbbwbbk.",
+        ".kwwwwwwwwwwwwwwk.",
+        ".kwwwkkwwwwkkwwwk.",
+        "kkwwwkkwwwwkkwwwkk",
+        ".kwppwwwbbwwwppwk.",
+        "kkwwwwwkwwkwwwwwkk",
+        "..kwwwwwwwwwwwwk..",
+        "...kkwwwwwwwwkk...",
+        ".....kkkkkkkk.....",
+    }
+    for y,row in ipairs(rows) do
+        local x=1
+        while x<=#row do
+            local ch=row:sub(x,x)
+            local stop=x+1
+            while row:sub(stop,stop)==ch do stop=stop+1 end
+            if colors[ch] then
+                local run=face:CreateTexture(nil,"ARTWORK")
+                run:SetPoint("TOPLEFT",2*(x-1),1-2*y)
+                run:SetSize(2*(stop-x),2)
+                run:SetColorTexture(unpack(colors[ch]))
+            end
+            x=stop
+        end
+    end
+    return face
+end
+local function homeArt(icon,style)
+    local faction=style=="Alliance" or style=="Horde"
+    if icon.homeStyle~=style then
+        icon.homeStyle=style
+        -- The same texture is reused across themes. Undo any atlas or spell crop.
+        icon:SetTexCoord(0,1,0,1)
+        if faction then
+            local atlas="questlog-questtypeicon-"..style:lower()
+            if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+                icon:SetAtlas(atlas,false)
+            else
+                icon:SetTexture("Interface\\TargetingFrame\\UI-PVP-"..style)
+            end
+            local size=style=="Alliance" and 36 or 33
+            icon:SetSize(size,size)
+        elseif style=="Weed" then
+            icon:SetTexture(L.art.."Leaf")
+            icon:SetSize(36,36)
+        elseif style=="Graphite" then
+            icon:SetTexture(L.art.."GrayHeart")
+            icon:SetSize(30,30)
+        else
+            icon:SetTexture(L.art.."Home")
+            icon:SetSize(28,28)
+        end
+    end
+    tintArt(icon,not faction and style~="Graphite" and style~="Weed")
 end
 -- The Home target stays live while the rest of the header is recycled.
 function U.home(x,action)
@@ -207,14 +356,17 @@ function U.home(x,action)
         a.skin:Show()
         local icon=a:CreateTexture(nil,"ARTWORK")
         a.homeIcon=icon
-        icon:SetTexture(L.art.."Home")
-        icon:SetSize(28,28)
         icon:SetPoint("CENTER")
         a.tip="Home   /   Overview"
         a.action=action
     end
     a:ClearAllPoints()
-    tintArt(a.homeIcon,true)
+    skin(a,false)
+    local cute=L.options.style=="Kitty Pop"
+    if cute and not a.kitty then a.kitty=kitty(a) end
+    if a.kitty then a.kitty:SetShown(cute) end
+    a.homeIcon:SetShown(not cute)
+    homeArt(a.homeIcon,L.options.style)
     place(a,x,15,42,40)
 end
 function U.button(x,y,w,h,text,action,active,size,tip)
@@ -224,6 +376,8 @@ function U.button(x,y,w,h,text,action,active,size,tip)
         a.playerClicks=nil
     end
     a.rightAction=nil
+    if a.styleBar then a.styleBar:Hide() end
+    if a.trim then a.trim:Hide() end
     a.action,a.tip=action,tip
     if a.muted then
         a.skin:SetAlpha(1)
@@ -232,26 +386,40 @@ function U.button(x,y,w,h,text,action,active,size,tip)
     end
     if a.previewMarker then a.previewMarker:Hide() end
     if a.indicator then a.indicator:Hide() end
-    if L.f.settings and type(text)=="string" and text:match("%sOn$") then
+    local on,kittyToggle
+    if L.f.settings and type(text)=="string" then
+        on=text:match("%s[Oo]n$")~=nil
+        kittyToggle=L.options.style=="Kitty Pop" and (on or text:match("%s[Oo]ff$"))
+    end
+    if on then
         if not a.indicator then
             a.indicator=a:CreateTexture(nil,"ARTWORK")
             a.indicator:SetPoint("LEFT",4,0)
             a.indicator:SetSize(3,16)
-            a.indicator:SetColorTexture(.24,.87,.53,1)
         end
+        local _,_,mark=U.switchColors(true)
+        a.indicator:SetColorTexture(unpack(mark))
         a.indicator:Show()
     end
     if a.swatch then a.swatch:Hide() end
     if a.chevron then for _,bar in ipairs(a.chevron) do bar:Hide() end end
     a.skin:SetShown(text~=nil)
     if text then
-        a.skin:SetTexture(L.art..(active and "Active" or "Tab"))
-        tintArt(a.skin,active)
+        skin(a,active)
         applyFont(a.text,STANDARD_TEXT_FONT,size or 15)
-        a.text:SetText(text)
+        a.text:SetText(readable(a.text,text))
+        if kittyToggle then
+            -- A custom dark window still has white/pink switches with dark type.
+            local track=U.switchColors(on)
+            a.skin:SetColorTexture(unpack(track))
+            a.text:SetTextColor(unpack(roseText))
+            a.text:SetShadowOffset(0,0)
+            a.trim:SetColorTexture(unpack(on and roseEdge or pinkTrack))
+            a.trim:Show()
+        end
     else a.text:SetText("") end
     place(a,x,y,w,h)
-    if text and L.f.settings then fitText(a.text,a:GetWidth()-16,size or 15) end
+    if text and (L.f.settings or U.header or U.slim) then fitText(a.text,a:GetWidth()-16,size or 15) end
     return a
 end
 function U.unavailable(a,reason)
@@ -280,24 +448,33 @@ function U.playerMenu(button,open)
         row:SetPoint("TOPLEFT",6,-6)
         row:SetSize(192,32)
         applyFont(row.text,STANDARD_TEXT_FONT,15)
-        row.text:SetText("Open CheckPvP")
+        row.text:SetText(readable(row.text,"Open CheckPvP"))
         row.action=open
         row:Show()
+        menu.owner=nil
         menu:Show()
     end
 end
-local function choices(x,y,w,items,fn,primary,faces,search)
+local function choices(x,y,w,items,fn,primary,faces,search,owner)
     local menu=U.menu
     local page=1
     local anchorX,anchorY,anchorW=coords(x,y,w)
     local function draw()
         menu:ClearAllPoints()
-        local width=math.max(245,anchorW)
-        local limit=math.min(12,math.floor((U.height-115)/30))
+        local width=math.min(U.width-24,math.max(245,anchorW))
+        -- Page within the available space so the trigger can always close the menu.
+        local y0=anchorY-(primary and 0 or U.offset)
+        local y1=y0+(primary and 42 or 35)
+        local below,above=U.height-y1-12,y0-14
+        local up=below<12+30*math.min(13,#items) and above>below
+        local rows=math.max(2,math.floor(((up and above or below)-12)/30))
+        local limit=math.min(12,#items>rows and rows-1 or rows)
         local n=math.min(limit,#items-(page-1)*limit)
         local height=12+30*n+(#items>limit and 30 or 0)
-        local top=anchorY+(primary and 42 or 35)-(primary and 0 or U.offset)
-        menu:SetPoint("TOPLEFT",U.root,"TOPLEFT",math.min(anchorX,U.width-20-width),-math.min(top,U.height-height-12))
+        local top=up and y0-height-2 or y1
+        local left=math.max(12,math.min(anchorX,U.width-width-12))
+        top=math.max(12,math.min(top,U.height-height-12))
+        menu:SetPoint("TOPLEFT",U.root,"TOPLEFT",left,-top)
         menu:SetSize(width,height)
         for i,a in ipairs(menu.rows) do a:Hide() end
         local function row(i,txt,cb)
@@ -309,7 +486,8 @@ local function choices(x,y,w,items,fn,primary,faces,search)
             a.action=cb
             local face=faces and faces[txt]
             applyFont(a.text,face or STANDARD_TEXT_FONT,face and 16 or 15)
-            a.text:SetText(txt)
+            a.text:SetText(readable(a.text,txt))
+            fitText(a.text,width-28,face and 16 or 15,face)
             a:Show()
         end
         for i=1,n do
@@ -322,6 +500,7 @@ local function choices(x,y,w,items,fn,primary,faces,search)
             end)
         end
         if #items>limit then row(n+1,"Next page   >",function() page=page%math.ceil(#items/limit)+1 draw() end) end
+        menu.owner=owner
         menu:Show()
     end
     return draw,anchorW
@@ -331,8 +510,9 @@ function U.suggestions(x,y,w,items,fn)
     draw()
 end
 function U.choose(x,y,w,title,items,fn,primary,faces)
-    local draw,anchorW=choices(x,y,w,items,fn,primary,faces)
-    local button=U.button(x,y,w,primary and 40 or 33,title,draw,primary,primary and 18 or 15)
+    local button=U.button(x,y,w,primary and 40 or 33,title,nil,primary,primary and 18 or 15)
+    local draw,anchorW=choices(x,y,w,items,fn,primary,faces,false,button)
+    button.action=draw
     if faces and faces[title] then applyFont(button.text,faces[title],16) end
     fitText(button.text,anchorW-44,faces and 16 or primary and 18 or 15,faces and faces[title])
     if not button.chevron then
@@ -345,7 +525,10 @@ function U.choose(x,y,w,title,items,fn,primary,faces)
             button.chevron[i]=bar
         end
     end
-    for _,bar in ipairs(button.chevron) do bar:Show() end
+    for _,bar in ipairs(button.chevron) do
+        bar:SetColorTexture(unpack(L.theme.foreground))
+        bar:Show()
+    end
 end
 function U.input(x,y,w,value,placeholder,fn,submit,live)
     local a=take("input",function()
@@ -358,6 +541,9 @@ function U.input(x,y,w,value,placeholder,fn,submit,live)
         e:SetTextInsets(8,5,0,0)
         e.hint=e:CreateFontString(nil,"OVERLAY","GameFontDisable")
         e.hint:SetPoint("LEFT",8,0)
+        e.hint:SetPoint("RIGHT",-5,0)
+        e.hint:SetJustifyH("LEFT")
+        e.hint:SetWordWrap(false)
         e:SetScript("OnTextChanged",function(self,user)
             self.hint:SetShown(self:GetText()=="")
             if user and self.live then self.live(self:GetText()) end
@@ -376,6 +562,16 @@ function U.input(x,y,w,value,placeholder,fn,submit,live)
     end)
     a.action=fn
     a.submitOnly=submit
+    local t=L.theme
+    if t.styled then
+        a:SetBackdropColor(unpack(t.tab))
+        a:SetBackdropBorderColor(U.tint(.55))
+    else
+        a:SetBackdropColor(.022,.068,.12,.65)
+        a:SetBackdropBorderColor(.33,.65,.9,.48)
+    end
+    a:SetTextColor(unpack(t.foreground))
+    if t.light then a.hint:SetTextColor(.34,.19,.3) else a.hint:SetTextColor(.67,.70,.74) end
     a.live=live
     a:SetText(value or "")
     a.hint:SetText(placeholder)
@@ -441,9 +637,10 @@ function U.init()
     U.applyScale()
     root:SetPoint("CENTER",UIParent,"CENTER",o.x or 0,o.y or 0)
     root:SetBackdrop(backdrop)
-    root:SetBackdropColor(.009,.023,.045,.61)
-    root:SetBackdropBorderColor(.25,.63,.94,.48)
+    U.applyOpacity()
     root:SetFrameStrata("DIALOG")
+    root:SetFrameLevel(20)
+    root:SetClipsChildren(true)
     root:SetClampedToScreen(true)
     root:SetMovable(true)
     root:EnableMouse(true)
@@ -491,7 +688,6 @@ function U.init()
         if U.checkPopup then U.checkPopup.edit:ClearFocus() U.checkPopup:Hide() end
     end)
     root:SetScript("OnMouseDown",function() U.menu:Hide() end)
-    if UIFrameFadeIn then root:SetScript("OnShow",function() UIFrameFadeIn(root,.13,.4,1) end) end
     table.insert(UISpecialFrames,"AlexstrazsasAddonWindow")
     U.top=CreateFrame("Frame",nil,root)
     U.top:SetAllPoints()
@@ -500,6 +696,7 @@ function U.init()
     U.viewport=viewport
     viewport:SetPoint("TOPLEFT",0,-66)
     viewport:SetPoint("BOTTOMRIGHT",0,16)
+    viewport:SetClipsChildren(true)
     U.canvas=CreateFrame("Frame",nil,viewport)
     U.canvas:SetSize(U.width,U.height-82)
     viewport:SetScrollChild(U.canvas)
@@ -517,7 +714,7 @@ function U.init()
     U.menu=CreateFrame("Frame",nil,root,"BackdropTemplate")
     U.menu:SetFrameLevel(root:GetFrameLevel()+15)
     U.menu:SetBackdrop(backdrop)
-    U.menu:SetBackdropColor(.015,.042,.084,.96)
+    U.menu:SetBackdropColor(.015,.042,.084,1)
     U.menu:SetBackdropBorderColor(.26,.68,1,.58)
     U.menu:EnableMouse(true)
     U.menu.rows={}

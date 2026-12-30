@@ -74,7 +74,7 @@ end
 -- Persist only recognized file locations, categories and user-entered notes.
 local bugLimit=40
 local sources,contexts,types={},{},{}
-for file in ("Store LocalArena Maps Capture Analysis Sample Widgets Chart Profiles Inspector Views Overlay Targeting Loot Utilities Objectives Roster Main"):gmatch("%S+") do
+for file in ("Store LocalArena Maps Capture Analysis Sample Widgets Chart Profiles Inspector Views Overlay Targeting Loot Utilities Objectives Roster Setups Main"):gmatch("%S+") do
     sources[file]=true
 end
 for _,scope in ipairs({"UI","BGE","Objectives","Overlay","TopTarget","Utilities","Inspector","command","scoreboard","Loot","UI Tweaks","ADDON_LOADED"}) do
@@ -246,7 +246,7 @@ local function showReport(bugs)
         local panel=CreateFrame("Frame",nil,UIParent)
         panel:SetSize(530,112)
         panel:SetPoint("CENTER")
-        panel:SetFrameStrata("DIALOG")
+        panel:SetFrameStrata("FULLSCREEN_DIALOG")
         panel:EnableMouse(true)
         local bg=panel:CreateTexture(nil,"BACKGROUND")
         bg:SetAllPoints()
@@ -345,11 +345,37 @@ function L.debugCommand(arg,value)
     end
     print(L.title.." log limit "..log.limit..(L.diagnostics and " • diagnostics on. /bg debug report to copy, /bg debug off to clear." or " • diagnostics off. /bg debug on to start."))
 end
+L.styles={"Classic","Kitty Pop","Alliance","Horde","Graphite","Weed"}
+-- Window, accent and secondary trim. Keep the saved key independent of list order.
+L.palettes={
+    Classic={"02060b",L.defaultAccent,"14b8ff"},
+    ["Kitty Pop"]={"fffafd","ff68ab","ff98c6"},
+    Alliance={"081a3b","378aff","ffcd60"},
+    Horde={"20090d","e23938","edab62"},
+    Graphite={"0b0b0c","bcbec2","d3d4d6"},
+    Weed={"04110e","63ff70","bd8bff"},
+}
+-- CR and MMR need two distinct hues even when the window accent is red.
+local plotColors={
+    ["Kitty Pop"]={"c40960","552190","ff75b0","be99ff"},
+    Alliance={"945000","1047a2","ffcd60","5fabff"},
+    Horde={"ac131c","744400","ff595d","ffcb78"},
+    Graphite={"25262a","84383f","fafafa","ed9298"},
+    Weed={"09613a","6421af","82ff59","ce9aff"},
+}
+local function validHex(v)
+    return type(v)=="string" and #v==6 and v:match("^%x+$")
+end
+function L.rgb(hex)
+    return tonumber(hex:sub(1,2),16)/255,tonumber(hex:sub(3,4),16)/255,tonumber(hex:sub(5),16)/255
+end
 function L.setAccent(hex)
-    if type(hex)~="string" or #hex~=6 or not hex:match("^%x+$") then hex=L.defaultAccent end
+    local o=L.options
+    local palette=L.palettes[o.style] or L.palettes.Classic
+    if not validHex(hex) then hex=palette[2] end
     hex=hex:lower()
     L.options.accent=hex
-    local r,g,b=tonumber(hex:sub(1,2),16)/255,tonumber(hex:sub(3,4),16)/255,tonumber(hex:sub(5),16)/255
+    local r,g,b=L.rgb(hex)
     -- Keep labels legible even with a very dark custom swatch.
     local lift=math.max(.16,.62-(.21*r+.72*g+.07*b)*.68)
     local function tint(v) return v+(1-v)*lift end
@@ -358,6 +384,29 @@ function L.setAccent(hex)
     L.theme={r=r,g=g,b=b,custom=hex~=L.defaultAccent,
         ink={x,y,z},text=("%02x%02x%02x"):format(byte(x),byte(y),byte(z)),
         pale=("%02x%02x%02x"):format(byte(.6+.4*r),byte(.6+.4*g),byte(.6+.4*b))}
+    local t=L.theme
+    t.bg={L.rgb(o.background or palette[1])}
+    local function mix(a,c,k)
+        return {a[1]*(1-k)+c[1]*k,a[2]*(1-k)+c[2]*k,a[3]*(1-k)+c[3]*k}
+    end
+    local base=t.bg
+    t.light=.21*base[1]+.72*base[2]+.07*base[3]>.56
+    local pair=plotColors[o.style]
+    local i=t.light and 1 or 3
+    t.crHex=pair and pair[i] or (t.light and "ab084a" or "ff8273")
+    t.mmrHex=pair and pair[i+1] or (t.light and "0554ab" or t.text)
+    t.styled=o.style~="Classic" or o.background~=nil
+    t.trim=o.style=="Classic" and t.ink or {L.rgb(palette[3])}
+    if o.style~="Classic" then t.pale=palette[3] end
+    local paper=t.light and {1,1,1} or {.013,.018,.037}
+    t.panel=mix(base,paper,t.light and .75 or .48)
+    t.tab=mix(t.panel,{r,g,b},t.light and .16 or .15)
+    local brightness=.21*r+.72*g+.07*b
+    local strength=t.light and math.max(.12,(.64-brightness)/math.max(.01,1-brightness))
+        or math.max(.46,1-.34/math.max(.01,brightness))
+    t.active=mix({r,g,b},paper,strength)
+    t.foreground=t.light and {.22,.075,.16} or {1,1,1}
+    t.colors={}
 end
 
 -- Accept only known fields, including when importing a backup from chat.
@@ -645,6 +694,7 @@ function L.init()
     o.tools={}
     o.tools.loot=tools.loot~=false
     o.tools.uiTweaks=tools.uiTweaks~=false
+    for i=1,8 do o.tools["hoverBar"..i]=tools["hoverBar"..i]==true end
     o.tools.hideQuests=tools.hideQuests==true
     o.tools.confirmVendor=tools.confirmVendor==true
     o.tools.confirmMail=tools.confirmMail==true
@@ -666,6 +716,11 @@ function L.init()
     end
     o.tools.flagClass=tools.flagClass~=false
     o.tools.flagRole=tools.flagRole~=false
+    o.tools.flagDrop=tools.flagDrop~=false
+    local dx,dy=tools.dropX,tools.dropY
+    if type(dx)=="number" and dx>=0 and dx<=1 and type(dy)=="number" and dy>=0 and dy<=1 then
+        o.tools.dropX,o.tools.dropY=dx,dy
+    end
     o.tools.classColor=tools.cursorVersion~=2 or tools.classColor~=false
     o.tools.gcd=tools.gcd~=false
     o.tools.combat=tools.combat==true
@@ -674,10 +729,22 @@ function L.init()
         o.tools[k]=type(n)=="number" and n>=range[1] and n<=range[2] and math.floor(n) or range[3]
     end
     o.hidden = type(db.options)=="table" and db.options.hidden==true
+    o.opaque = not (type(db.options)=="table" and db.options.opaque==false)
     local hud=type(db.options)=="table" and db.options.hud
     o.hud=L.hudOptions(hud)
     L.db, L.options, L.index = db, o, {}
-    L.setAccent(type(db.options)=="table" and db.options.accent)
+    local saved=type(db.options)=="table" and db.options or {}
+    local style,accent=saved.style,saved.accent
+    if style=="Void Bloom" then
+        style="Graphite"
+        if accent=="b676ff" then accent=nil end
+    elseif style=="Fel Fire" then
+        style="Weed"
+        if accent=="83ef50" then accent=nil end
+    end
+    o.style=type(style)=="string" and L.palettes[style] and style or "Classic"
+    o.background=validHex(saved.background) and saved.background:lower() or nil
+    L.setAccent(accent)
     local old = db.matches
     local matches,sources,quarantine={},{},{}
     if type(db.quarantine)=="table" then

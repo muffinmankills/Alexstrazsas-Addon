@@ -3,9 +3,10 @@ L.f={b=L.defaultBracket,tab=1,chars={},period="This season",cr=true,mmr=true,min
 function L.reset()
     local f=L.f
     f.profileReturn=nil
-    for _,k in ipairs({"spec","map","result","class","enemySpec","size","from","to","profile","selected","detail","sort","season","side"}) do f[k]=nil end
+    for _,k in ipairs({"spec","specClass","map","result","class","enemySpec","enemySpecClass","size","from","to","profile","selected","detail","sort","season","side"}) do f[k]=nil end
     f.search,f.page,f.chars,f.period="",1,{},"This season"
     f.min=3
+    f.playerSide,f.playerMinimum,f.playerObjective=nil,1,nil
     f.scope=nil
     f.window,f.byGame,f.changes,f.trendSkip=0,false,false,0
 end
@@ -13,7 +14,7 @@ L.reset()
 function L.selectCharacter(name,spec)
     local f=L.f
     f.chars=name and {[name]=true} or {}
-    f.spec=spec
+    f.spec,f.specClass=spec,nil
 end
 function L.resetBracket()
     local chars=L.f.chars
@@ -23,7 +24,7 @@ end
 function L.setScope(scope)
     local f=L.f
     if f.scope~=scope then
-        f.scope,f.map,f.size,f.spec=scope,nil,nil,nil
+        f.scope,f.map,f.size,f.spec,f.specClass=scope,nil,nil,nil,nil
     end
 end
 function L.switchTab(tab)
@@ -132,9 +133,64 @@ local function nameMatches(p,f,char)
     local token=q:gsub("’",""):gsub("[%s'%-]","")
     return token~="" and L.contains(realm,token)
 end
+-- A missing scoreboard can leave a specialization without its class. Resolve
+-- only names unique across the client's classes, never from the current roster.
+local owners
+function L.filterClass(class,spec)
+    if class and class~="" and class~="UNKNOWN" then return class end
+    if not spec or spec=="" then return "" end
+    if not owners then
+        if not (C_CreatureInfo and C_CreatureInfo.GetClassInfo and C_SpecializationInfo
+            and C_SpecializationInfo.GetNumSpecializationsForClassID and GetSpecializationInfoForClassID) then return "" end
+        local catalog={}
+        for id=1,13 do
+            local info=C_CreatureInfo.GetClassInfo(id)
+            local token=info and info.classFile
+            if token then
+                for i=1,C_SpecializationInfo.GetNumSpecializationsForClassID(id) or 0 do
+                    for sex=2,3 do
+                        local _,name=GetSpecializationInfoForClassID(id,i,sex)
+                        if name and name~="" then
+                            if catalog[name]==nil then catalog[name]=token
+                            elseif catalog[name]~=token then catalog[name]=false end
+                        end
+                    end
+                end
+            end
+        end
+        owners=catalog
+    end
+    return owners[spec] or ""
+end
 local function includePlayer(p,f,char)
-    return f.tab~=3 or ((not f.class or p.class==f.class) and
-        (not f.enemySpec or p.spec==f.enemySpec) and nameMatches(p,f,char))
+    if f.tab~=3 then return true end
+    local class=L.filterClass(p.class,p.spec)
+    return ((not f.class or class==f.class) and
+        (not f.enemySpec or (p.spec==f.enemySpec and (not f.enemySpecClass or class==f.enemySpecClass)))
+        and nameMatches(p,f,char))
+end
+function L.recordGames(games)
+    local groups={with={},against={}}
+    local now,season=time(),L.currentSeason()
+    for _,g in ipairs(games) do
+        local m,p=g.m,g.p
+        if not p.me and m.finished and L.matches(m,L.f,now,season) and includePlayer(p,L.f,m.char) then
+            if m.b==1 then
+                for i=#m.rounds,1,-1 do
+                    local round=m.rounds[i]
+                    local allies=L.roundTeam(m.players,round.allies)
+                    if allies and round.result then
+                        local list=groups[allies[p] and "with" or "against"]
+                        list[#list+1]={m=m,p=p,round=round,number=i}
+                    end
+                end
+            elseif g.side and m.result then
+                local list=groups[g.side]
+                list[#list+1]=g
+            end
+        end
+    end
+    return groups
 end
 function L.category(b)
     return (b==4 or b==5) and "Battlegrounds" or "Arenas"
@@ -143,9 +199,16 @@ function L.inBracket(b,f)
     if f.scope then return L.category(b)==f.scope end
     return b==f.b
 end
+function L.recorderClass(m)
+    if m.players then
+        for _,p in ipairs(m.players) do if p.me then return L.filterClass(p.class,m.spec) end end
+    end
+    return L.filterClass(nil,m.spec)
+end
 function L.matches(m,f,now,season)
     if not L.inBracket(m.b,f) or (next(f.chars) and not f.chars[m.char]) or (f.map and L.mapName(m.map)~=f.map)
-        or (f.spec and m.spec~=f.spec) or (f.size and L.rosterSize(m)~=f.size)
+        or (f.spec and (m.spec~=f.spec or (f.specClass and L.recorderClass(m)~=f.specClass)))
+        or (f.size and L.rosterSize(m)~=f.size)
         or (f.result and (m.finished~=false and m.result or "Incomplete")~=f.result) then return false end
     if f.period=="This season" then
         if season and season>0 then
@@ -228,6 +291,26 @@ local function finalize(s)
         if s[k] then s[k.."Avg"]=s[k]/s[k.."N"] end
     end
 end
+local playerFields={"damage","healing","kb","deaths"}
+local function collectPlayerStats(s,p)
+    for _,k in ipairs(playerFields) do
+        local value=p[k]
+        if type(value)=="number" and value>=0 then add(s,k,value+0.0) end
+    end
+    local counted
+    for _,stat in ipairs(p.stats or {}) do
+        local name=stat.name
+        if name and name~="?" and type(stat.value)=="number" and stat.value>=0
+            and not (counted and counted[name]) then
+            counted=counted or {}
+            counted[name]=true
+            s.objectives=s.objectives or {}
+            local entry=s.objectives[name] or {}
+            s.objectives[name]=entry
+            add(entry,"value",stat.value+0.0)
+        end
+    end
+end
 local function composition(out,m,r,size,ambiguous,directoryOnly)
     local allies=r and L.roundTeam(m.players,r.allies)
     if r and not allies then return end
@@ -255,7 +338,15 @@ local function composition(out,m,r,size,ambiguous,directoryOnly)
                 local result=m.result
                 local credit=m
                 if r then result,credit=r.result,nil end
-                if row and includePlayer(p,L.f,m.char) then tally(bucket(row,side),result,credit) end
+                if row and includePlayer(p,L.f,m.char) then
+                    local s=bucket(row,side)
+                    tally(s,result,credit)
+                    -- Shuffle totals cover both sides of the entire lobby.
+                    if L.f.tab==3 and result then
+                        s.lastSpec=p.spec or s.lastSpec
+                        if not r then collectPlayerStats(s,p) end
+                    end
+                end
                 if a then
                     local t=side=="with" and a or b
                     t[#t+1]=(p.spec or "?").." "..(p.class or "?")
@@ -376,7 +467,13 @@ function L.analyze(data,rosters,directoryOnly)
         for _,side in ipairs(sides) do
             local s=p[side]
             finishRates(s)
+            p[side.."Rate"]=s.rate
             if s.dc then s.dcAvg=s.dc/s.dcN end
+            if f.tab==3 and s.n>0 then
+                for _,k in ipairs(playerFields) do
+                    if s[k] then s[k.."Avg"]=s[k]/s[k.."N"] end
+                end
+            end
         end
     end
     return out
@@ -558,6 +655,36 @@ local function ratingOrder(source,key,desc)
 end
 -- The analysis owns its sort cache. Replacing it on a filter or data change
 -- releases the old lists, and switching sort replaces only that source's order.
+function L.playerRecords(out,side,minimum,objective,sort,desc)
+    local cache=out.playerRecords
+    if cache and cache.side==side and cache.minimum==minimum and cache.objective==objective
+        and cache.sort==sort and cache.desc==desc then return cache.rows,cache.names,cache.selected end
+    local records,names,seen={},{},{}
+    for key,u in pairs(out.players) do
+        local s=u[side]
+        if s.n>=minimum then
+            local row={key=key,name=u.name,class=u.class,spec=s.lastSpec,recordedOn=u.recordedOn,
+                n=s.n,rate=s.rate,w=s.w,l=s.l,draw=s.draw,stats=s,recordSide=side}
+            for _,k in ipairs(playerFields) do row[k.."Avg"]=s[k.."Avg"] end
+            records[key]=row
+            for name in pairs(s.objectives or {}) do
+                if not seen[name] then names[#names+1]=name seen[name]=true end
+            end
+        end
+    end
+    table.sort(names)
+    local selected=seen[objective] and objective or names[1]
+    if selected then
+        for _,row in pairs(records) do
+            local entry=row.stats.objectives and row.stats.objectives[selected]
+            if entry then row.objectiveAvg=entry.value/entry.valueN end
+        end
+    end
+    local rows=L.list(records,sort or "n",not sort or desc)
+    out.playerRecords={side=side,minimum=minimum,objective=objective,sort=sort,desc=desc,
+        rows=rows,names=names,selected=selected}
+    return rows,names,selected
+end
 function L.sorted(out,source,key,desc)
     local cache=out.orders or {}
     out.orders=cache

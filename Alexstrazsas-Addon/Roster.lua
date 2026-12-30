@@ -59,6 +59,18 @@ local function identity(unit)
     end
 end
 local roles={[2]="TANK",[4]="HEALER",[8]="DAMAGER",HEALER="HEALER",TANK="TANK",DAMAGER="DAMAGER"}
+-- The scoreboard can supply a readable spec before role metadata is available.
+-- Match only complete class/spec pairs. Never infer a role from class alone.
+local fallbackRoles={
+    EVOKER={Preservation="HEALER"},MONK={Mistweaver="HEALER",Brewmaster="TANK"},
+    DRUID={Restoration="HEALER",Guardian="TANK"},SHAMAN={Restoration="HEALER"},
+    PRIEST={Discipline="HEALER",Holy="HEALER"},PALADIN={Holy="HEALER",Protection="TANK"},
+    WARRIOR={Protection="TANK"},DEATHKNIGHT={Blood="TANK"},DEMONHUNTER={Vengeance="TANK"},
+}
+local function resolveRole(p,assigned)
+    local byClass=fallbackRoles[p.class]
+    return roles[L.specRole(p)] or assigned or (byClass and byClass[p.spec])
+end
 local priority={HEALER=1,TANK=2,DAMAGER=3}
 local function sorted(groups,o)
     local function order(a,b)
@@ -87,9 +99,12 @@ local function enemyIcon(p,unit,now)
         if type(score)=="table" and read(score.guid)==p.id and read(score.classToken)==p.class then
             local name=read(score.talentSpec)
             cached.role=roles[read(score.roleAssigned)] or cached.role
-            if type(name)=="string" and name~="" then
-                cached.icon=L.specTexture({class=p.class,spec=name},true)
-                cached.role=roles[L.specRole({class=p.class,spec=name})] or cached.role
+            if type(name)=="string" and name:find("%S") then
+                local spec={class=p.class,spec=name:match("^%s*(.-)%s*$")}
+                cached.icon=L.specTexture(spec,true)
+                cached.role=resolveRole(spec,roles[read(score.roleAssigned)]) or
+                    (cached.spec==spec.spec and cached.role or nil)
+                cached.spec=spec.spec
             end
         end
     end
@@ -107,9 +122,14 @@ local function enemyIcon(p,unit,now)
     local ok,actual,name,_,icon,role,class=pcall(lookup,id)
     if ok and read(actual)==id and read(class)==p.class and type(read(icon))=="number" and icon>0 then
         cached.icon=icon
-        cached.role=roles[read(role)] or cached.role
+        cached.role=roles[read(role)]
+        if not cached.role and type(read(name))=="string" then
+            cached.role=resolveRole({class=p.class,spec=name})
+        end
     elseif ok and read(actual)==id and not read(class) and type(read(name))=="string" then
-        cached.icon=L.specTexture({class=p.class,spec=name},true)
+        local spec={class=p.class,spec=name}
+        cached.icon=L.specTexture(spec,true)
+        if cached.icon then cached.role=resolveRole(spec,roles[read(role)]) end
     end
     return cached.icon
 end
@@ -209,8 +229,11 @@ local function scores()
         local cached=enemyIcons[p.key]
         if cached and cached.id==p.id and cached.class==p.class and not p.spec then
             p.role=p.role or cached.role
+            -- The scoreboard's display-only spec is nil across GUID spec
+            -- changes, so a nil-to-nil match cannot validate a stale role.
+            if cached.spec then p.priorRole=nil p.guidSpec=cached.spec end
         end
-        p.role=roles[L.specRole(p)] or p.role or p.priorRole
+        p.role=resolveRole(p,p.role) or p.priorRole
         if p.role then knownSpecs[p.key]={spec=p.spec,id=p.id,class=p.class,role=p.role} end
         local group=p.team==team and groups.ally or groups.enemy
         group[#group+1]=p
@@ -1495,7 +1518,9 @@ local function refreshSpecs()
                         classTint(b,old)
                         changed=true
                     end
-                    if p.role and p.role~=old.role then
+                    -- A confirmed spec change invalidates the previous role even
+                    -- when the new role isn't available yet.
+                    if p.role~=old.role and (p.role or p.guidSpec or (p.spec and p.spec~=old.spec)) then
                         old.role=p.role
                         changed=true
                     end
@@ -1909,7 +1934,7 @@ function L.rosterSettings(x,w)
     y=y+187
     U.box(x,y,w,892)
     T(left,y+7,w-32,32,"Battleground roster",18,nil,L.theme.text)
-    T(left,y+41,w-32,25,"Dim rows may show older health data. Hover over a setting for details.",14,nil,"b9cddd")
+    T(left,y+41,w-32,25,"Dimmed rows may show the last known health. Hover for details.",14,nil,"b9cddd")
     T(left,y+78,half,34,preview and "Drag headers to move" or "Frame positions",15)
     B(right,y+78,half,34,"Reset positions",function()
         o.enemyX,o.enemyY,o.allyX,o.allyY=.78,.76,.22,.76
@@ -1947,7 +1972,7 @@ function L.rosterSettings(x,w)
     end
     y=y+80
     T(left,y+578,w-32,23,"Green shows incoming heals. Blue shows shields.",13,nil,"b9cddd")
-    T(left,y+602,w-32,23,"~ means the respawn time or full health is an estimate.",13,nil,"b9cddd")
+    T(left,y+602,w-32,23,"~ marks estimated health or respawn time.",13,nil,"b9cddd")
     T(left,y+626,w-32,23,"Blue icons show active crowd control. Timers appear when available.",13,nil,"b9cddd")
     T(left,y+650,w-32,23,"Drag headers outside combat. Right-click a live header to lock or unlock.",13,nil,"b9cddd")
     U.finish(y+698)

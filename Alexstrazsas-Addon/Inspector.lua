@@ -268,9 +268,11 @@ function L.inspectPlayer(data,key)
 end
 local cyan="00d2ff"
 local function dark(x,y,w,h)
+    if L.theme.styled then return U.rect(x,y,w,h,unpack(L.theme.tab)) end
     U.rect(x,y,w,h,0,0,0,.62)
 end
 local function blue(x,y,w,title,fn,tip)
+    if L.theme.styled then return B(x,y,w,30,title,fn,true,13,tip) end
     U.rect(x,y,w,30,.04,.54,.96,.97)
     local b=B(x,y,w,30,title,fn,false,13,tip)
     b.skin:Hide()
@@ -435,7 +437,7 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
         f.inspector=nil U.offset=state.offset L.refresh()
     end
     B(x,79,84,33,"<  Back",back)
-    if not latest then T(x+94,79,w-94,32,"No saved encounters") U.finish(140) return end
+    if not latest then T(x+94,79,w-94,32,"No shared matches") U.finish(140) return end
     local named=a.named or latest
     local p,m=named.p,latest.m
     local key,realm,url=identity(p,named.m)
@@ -454,7 +456,7 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
         L.refresh()
     end
     local start=x+96
-    if not narrow then T(start,79,140,33,"Search a profile",16) start=start+141 end
+    if not narrow then T(start,79,140,33,"Find a player",16) start=start+141 end
     local input=U.input(start,79,right-109-start,p.name,"Player-Realm",function(q) selectPlayer(state,data,q) end,true)
     blue(right-98,80,98,"Search",function() selectPlayer(state,data,input:GetText()) end,"Search saved matches by player name. Include the realm to narrow the results.")
     -- A game loading screen behind dark translucent panels keeps text readable.
@@ -462,14 +464,14 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
     bg:SetDrawLayer("BACKGROUND",-7)
     bg:SetVertexColor(.3,.49,.42,.94)
     bg:SetTexCoord(.14,.86,.04,.93)
-    U.rect(x,124,w,802,.005,.055,.045,.28)
+    if not L.theme.styled then U.rect(x,124,w,802,.005,.055,.045,.28) end
     local class=RAID_CLASS_COLORS[p.class]
     U.rect(x+18,142,84,84,class and class.r or .9,class and class.g or .5,class and class.b or .1,1)
-    if not icon(p,x+21,145,78,true) then U.image(x+21,145,78,78,L.art.."Crest") end
-    T(x+117,139,w-270,29,className(p,true),18)
-    T(x+117,168,w-270,26,state.message or (remote and remote.description or p.spec or "Unknown specialization"),14,nil,"d5d7dc")
+    if not icon(p,x+21,145,78,true) then U.image(x+21,145,78,78,134400) end
+    T(x+117,139,w-280,29,className(p,true),18,nil,nil,true)
+    T(x+117,168,w-280,26,state.message or (remote and remote.description or p.spec or "Unknown spec"),14,nil,"d5d7dc",true)
     T(x+117,195,w-270,25,remote and ("Item level   "..(remote.ilvl or "—")) or "Last seen   "..date("%d %b %Y",m.t),14,nil,"dbdce1")
-    T(right-154,137,137,22,remote and "Last updated" or "Saved encounters",13,"RIGHT",muted)
+    T(right-154,137,137,22,remote and "Last updated" or "Shared matches",13,"RIGHT",muted)
     T(right-154,159,137,23,remote and date("%d %b  %H:%M",remote.updated) or #a.games,14,"RIGHT")
     local canSync=url and not L.sample and not key:match("^cn/")
     if canSync then
@@ -492,8 +494,8 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
     local y=291
     if state.syncSent~=nil then
         dark(left,y,width,60)
-        T(left+10,y+3,width-20,25,state.syncSent and "Check the shield icon in the Windows tray for sync progress." or "Could not send this character to the helper.",14)
-        T(left+10,y+29,width-20,25,"No response? Start OpenCheckPvP.exe and retry. After success, type /reload.",narrow and 12 or 14,nil,muted)
+        T(left+10,y+3,width-20,25,state.syncSent and "Check sync progress in the Windows system tray." or "Could not send this character to the helper.",14)
+        T(left+10,y+29,width-20,25,"Start Alexstrazsas-Addon Helper.exe to retry. Type /reload after sync.",narrow and 12 or 14,nil,muted,true)
         y=y+66
     end
     local controls=narrow and y or 247
@@ -513,7 +515,7 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
             local tx=left+((i-1)%2)*width/2
             local ty=y+math.floor((i-1)/2)*31
             dark(tx,ty,width/2-2,29)
-            T(tx+8,ty,width/2-72,29,item.slot.."   "..item.name,13,nil,"c68bff")
+            T(tx+8,ty,width/2-72,29,item.slot.."   "..item.name,13,nil,"c68bff",true)
             T(tx+width/2-57,ty,44,29,item.level,13,"RIGHT")
             B(tx,ty,width/2-2,29,nil,nil,nil,nil,item.slot.."   "..item.name)
         end
@@ -533,9 +535,9 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
     end
     local function section(title,extra)
         dark(left,y,width,35)
-        T(left+12,y,width-53,35,title..(extra or ""),16,nil,"c9c9cf")
-        T(right-34,y,21,35,closed[title] and "+" or "–",20,"CENTER")
         local paged=title=="PvP achievements" or title=="Shared matches"
+        T(left+12,y,width-(paged and 178 or 53),35,title..(extra or ""),16,nil,"c9c9cf",true)
+        T(right-34,y,21,35,closed[title] and "+" or "–",20,"CENTER")
         B(left,y,paged and width-159 or width,35,nil,function() toggle(title) end,nil,nil,"Toggle "..title)
         if paged then B(right-32,y,22,35,nil,function() toggle(title) end) end
         y=y+42
@@ -591,11 +593,11 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
         local function line(map,mode,side,outcome,stamp,color,header)
             local h=header and 24 or 37
             local size=narrow and 12 or 14
-            T(mapX,y,modeX-mapX-6,h,map,size,nil,header and muted or nil)
-            T(modeX,y,sideX-modeX-4,h,mode,size,nil,muted)
+            T(mapX,y,modeX-mapX-6,h,map,size,nil,header and muted or nil,true)
+            T(modeX,y,sideX-modeX-4,h,mode,size,nil,muted,true)
             T(sideX,y,resultX-sideX-4,h,side,size,nil,header and muted or nil)
-            T(resultX,y,dateX-resultX-4,h,outcome,size,nil,color)
-            T(dateX,y,right-dateX-17,h,stamp,size,"RIGHT",muted)
+            T(resultX,y,dateX-resultX-4,h,outcome,size,nil,color,true)
+            T(dateX,y,right-dateX-17,h,stamp,size,"RIGHT",muted,true)
         end
         line("Map","Bracket","Side","Your result","Date",muted,true)
         y=y+25
@@ -712,12 +714,12 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
             T(left+10,y,start-left-15,50,"Saved characters",14,nil,muted)
             T(start,y,2*span,25,"Shuffle",14,"CENTER")
             T(start+2*span,y,2*span,25,"Arena",14,"CENTER")
-            for j=0,3 do T(start+j*span,y+25,span,25,j%2==0 and "EXP" or "CR",13,"CENTER",muted) end
+            for j=0,3 do T(start+j*span,y+25,span,25,j%2==0 and "Peak" or "Latest",13,"CENTER",muted,true) end
             y=y+51
             for _,alt in ipairs(a.alts) do
                 dark(left,y,width,36)
                 icon(alt,left+6,y+5,26)
-                T(left+40,y,start-left-44,36,className(alt,true),14)
+                T(left+40,y,start-left-44,36,className(alt,true),14,nil,nil,true)
                 for j,s in ipairs({alt.shuffle,alt.arena}) do
                     local sx=start+(j-1)*2*span
                     U.rect(sx,y,span,36,.4,.34,.82,.16)
@@ -725,7 +727,7 @@ function L.drawInspector(state,data,icon,className,historyFor,mapArt)
                     T(sx,y,span,36,s.peak,14,"CENTER","a9a8ff")
                     T(sx+span,y,span,36,s.cr,14,"CENTER","efbd60")
                 end
-                B(left,y,width,36,nil,nil,nil,nil,"EXP is the highest saved rating. CR is the latest. Arena includes 2v2 and 3v3.")
+                B(left,y,width,36,nil,nil,nil,nil,"Peak and latest ratings use saved matches. Arena includes 2v2 and 3v3.")
                 y=y+38
             end
             y=y+8

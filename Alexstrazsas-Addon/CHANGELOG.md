@@ -1,5 +1,7 @@
 # 1.0
 
+- Added Character setups under Settings and /bg setup, with category selection and a backup for the last load.
+
 - Renamed the addon to Alexstrazsas-Addon. Use /bg or /alexstrazsas. See the installation guide before upgrading from an older folder.
 
 # 1.23.13-rc.12

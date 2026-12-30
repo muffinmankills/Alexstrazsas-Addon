@@ -285,7 +285,56 @@ local function attach(system,money)
     end)
     hooks[system]=true
 end
+-- Blizzard's action bar numbers in Edit Mode order. Change only opacity so
+-- secure buttons, mouse hit areas and keybinds stay intact during combat.
+local barNames={"MainActionBar","MultiBarBottomLeft","MultiBarBottomRight","MultiBarRight",
+    "MultiBarLeft","MultiBar5","MultiBar6","MultiBar7"}
+local watched,driver={},nil
+local function refreshBars()
+    local editing=L.editMode or (EditModeManagerFrame and EditModeManagerFrame:IsShown())
+    for _,entry in pairs(watched) do
+        local bar=entry.bar
+        local show=editing or (bar:IsVisible() and bar:IsMouseOver())
+        local value=show and entry.visibleAlpha or 0
+        local current=bar:GetAlpha()
+        if readable(current) and current~=value then bar:SetAlpha(value) end
+    end
+end
+local function setupBars()
+    local o=L.options.tools
+    for i,name in ipairs(barNames) do
+        local bar=o.uiTweaks and o["hoverBar"..i] and _G[name]
+        local entry=watched[i]
+        if entry and entry.bar~=bar then
+            entry.bar:SetAlpha(entry.original)
+            watched[i]=nil
+        end
+        if bar and not watched[i] then
+            local alpha=bar:GetAlpha()
+            if readable(alpha) and type(alpha)=="number" then
+                watched[i]={bar=bar,original=alpha,visibleAlpha=alpha>0 and alpha or 1}
+            end
+        end
+    end
+    if not next(watched) then
+        if driver then driver:Hide() end
+        return
+    end
+    if not driver then
+        driver=CreateFrame("Frame")
+        local elapsed=0
+        L.watchScript(driver,"OnUpdate","UI Tweaks",function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed<.05 then return end
+            elapsed=0
+            refreshBars()
+        end)
+    end
+    driver:Show()
+    refreshBars()
+end
 function L.updateLoot()
+    setupBars()
     setupConfirmations()
     L.updateQuestDisplay()
     if not lootEnabled() then
@@ -300,17 +349,26 @@ function L.updateLoot()
         attach(MoneyWonAlertSystem,true)
     end
 end
+function L.previewLoot(show)
+    if show then
+        makePanel()
+        pausedAt=pausedAt or GetTime()
+        preview=true
+    elseif preview then
+        stop()
+        preview=nil
+        resumeRewards()
+    else return end
+    redraw()
+end
 function L.lootSettings(x,w,switch)
     U.box(x,128,w,178)
     U.label(x+18,138,w-154,32,"Loot alerts",18,nil,L.theme.text)
     switch("loot",x+w-18,143,"loot","Loot alerts")
     U.label(x+18,174,w-36,26,"Drag any alert to move the stack. Right-click to dismiss it.",14)
-    U.label(x+18,201,w-36,26,"Up to five alerts appear at once. Repeat rewards add up.",14,nil,L.theme.pale)
+    U.label(x+18,201,w-36,26,"Show up to five alerts. Repeated rewards share one alert.",14,nil,L.theme.pale)
     U.button(x+18,250,174,34,preview and "Stop preview" or "Preview and move",function()
-        makePanel()
-        preview=not preview
-        if preview then pausedAt=pausedAt or GetTime() else resumeRewards() end
-        redraw()
+        L.previewLoot(not preview)
         if preview then U.root:Hide() else L.refresh() end
     end,true,14)
     U.button(x+202,250,156,34,"Reset position",function()
@@ -326,13 +384,25 @@ function L.lootSettings(x,w,switch)
     U.box(x,442,w,112)
     U.label(x+18,452,w-154,32,"Auto-confirm purchases",18,nil,L.theme.text)
     switch("loot",x+w-18,457,"confirmVendor","Auto-confirm purchases")
-    U.label(x+18,488,w-36,26,"Skip Yes when spending currency or tokens at a vendor.",14,nil,"ff7777")
+    U.label(x+18,488,w-36,26,"Spend currency or tokens without confirming the purchase.",14,nil,"ff7777")
     U.label(x+18,515,w-36,26,"High-cost and non-refundable purchase warnings stay on.",14,nil,L.theme.pale)
     U.box(x,566,w,112)
     U.label(x+18,576,w-154,32,"Skip mail refund warning",18,nil,L.theme.text)
     switch("loot",x+w-18,581,"confirmMail","Skip mail refund warning")
-    U.label(x+18,612,w-36,26,"Mailing an item gives up its refund without asking.",14,nil,"ff7777")
+    U.label(x+18,612,w-36,26,"Mailed items become non-refundable without a warning.",14,nil,"ff7777")
     U.label(x+18,639,w-36,26,"You still choose the recipient and click Send.",14,nil,L.theme.pale)
-    U.label(x+18,688,w-36,26,"Hold Alt to review either prompt. Both stay on in combat.",14,nil,L.theme.pale)
-    U.finish(730)
+    U.label(x+18,688,w-36,26,"Hold Alt to confirm manually. Combat always keeps prompts on.",14,nil,L.theme.pale)
+    U.box(x,726,w,278)
+    U.label(x+18,738,w-36,30,"Show action bars on hover",18,nil,L.theme.text)
+    U.label(x+18,772,w-36,26,"Hide selected bars until you mouse over them. Keybinds still work.",14)
+    U.label(x+18,799,w-36,26,"Both Edit modes reveal the bars. Enable each bar in WoW first.",14,nil,L.theme.pale)
+    local col=(w-36)/2
+    for i=1,8 do
+        local left=x+18+((i-1)%2)*col
+        local top=840+math.floor((i-1)/2)*40
+        local label="Action Bar "..i
+        U.label(left,top-5,col-104,32,label,15,nil,L.theme.text)
+        switch("loot",left+col-10,top,"hoverBar"..i,label)
+    end
+    U.finish(1020)
 end

@@ -9,13 +9,17 @@ local function number(n,min,max,default)
 end
 function L.targetOptions(source)
     local s=type(source)=="table" and source or {}
-    local o={arena=s.arena~=false,pvp=s.pvp~=false,none=s.none~=false}
+    local o={arena=s.arena~=false,pvp=s.pvp~=false,none=s.none~=false,plateLayoutVersion=1}
     for _,key in ipairs(keys) do
         local t=type(s[key])=="table" and s[key] or {}
+        -- Match the visible corner span in the arena reference. Upgrade only
+        -- the old centered preset, once, so later manual sizes survive reload.
+        local size=number(t.size,32,260,198)
+        if not s.plateLayoutVersion and size==160 and t.style==1 and t.x==0 and t.y==0 then size=198 end
         o[key]={icon=t.icon~=false,untargeted=t.untargeted~=false,solo=t.solo~=false,
             counter=t.counter==true,locked=t.locked==true,combat=t.combat==true,percent=t.percent==true,
             style=styles[t.style] and t.style or 1,threshold=math.floor(number(t.threshold,1,39,2)),
-            size=number(t.size,32,260,160),alpha=number(t.alpha,10,100,100),
+            size=size,alpha=number(t.alpha,10,100,100),
             x=number(t.x,-250,250,0),y=number(t.y,-250,250,0),
             font=number(t.font,14,64,30),opacity=number(t.opacity,10,100,100),
             cx=number(t.cx,0,1,.5),cy=number(t.cy,0,1,key=="target" and .54 or .46)}
@@ -102,6 +106,7 @@ local function scan(a,b)
     return n>0
 end
 
+-- Arena and Edit mode share UIParent sizing. The plate supplies position only.
 local function marker()
     local frame=CreateFrame("Frame",nil,UIParent)
     frame:EnableMouse(false)
@@ -178,12 +183,12 @@ local function createRow(key)
     f:SetMovable(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart",function(self)
-        if not row.opts.locked then self.moving=true self:StartMoving() end
+        if L.editMode or not row.opts.locked then self.moving=true self:StartMoving() end
     end)
     f:SetScript("OnDragStop",stopDrag)
     f:SetScript("OnHide",stopDrag)
     f:SetScript("OnMouseDown",function(_,button)
-        if button=="RightButton" and row.demo then row.demo=nil refresh() end
+        if button=="RightButton" and row.demo and not L.editMode then row.demo=nil refresh() end
     end)
     f.label=f:CreateFontString(nil,"OVERLAY")
     f.label:SetPoint("CENTER")
@@ -192,7 +197,8 @@ local function createRow(key)
 end
 local function render(row,grouped,blocked,same)
     local o,icon,f=row.opts,row.marker,row.frame
-    local strata=row.demo and "TOOLTIP" or "MEDIUM"
+    local preview=row.demo and not L.editMode
+    local strata=preview and "TOOLTIP" or "MEDIUM"
     if f.lastStrata~=strata then
         f:SetFrameStrata(strata)
         f.lastStrata=strata
@@ -200,23 +206,23 @@ local function render(row,grouped,blocked,same)
     local count=o.combat and row.fighting or row.total
     local color=count>=o.threshold and red or count>0 and yellow or white
     local plate
-    if row.valid and not same and o.icon and (count>0 or (o.untargeted and (grouped or o.solo))) and
+    if row.valid and not same and (o.icon or L.editMode) and (L.editMode or count>0 or (o.untargeted and (grouped or o.solo))) and
         C_NamePlate and C_NamePlate.GetNamePlateForUnit then
         local ok,p=pcall(C_NamePlate.GetNamePlateForUnit,row.key)
         if ok and readable(p) and p and p~=blocked and (not p.IsForbidden or check(p.IsForbidden,p)==false) and
             (not p.IsVisible or check(p.IsVisible,p)) then plate=p end
     end
-    if plate then icon:apply(plate,o,color)
+    if plate and o.icon then icon:apply(plate,o,color)
     elseif icon.plate then
         icon:Hide()
         icon:ClearAllPoints()
         icon.plate=nil
     end
-    if o.counter and (row.valid or row.demo) then
+    if o.counter and (row.valid or preview) and (not L.editMode or plate) then
         local value=tostring(count)
         if o.percent then value=value.."  "..(row.total>0 and math.floor(100*row.fighting/row.total) or 0).."%" end
         if row.partial then value=value.."  E" end
-        if row.demo then
+        if preview then
             value=(row.key=="target" and "Target" or "Focus").."  "..o.threshold..(o.percent and "  100%" or "")
             color=red
         end
@@ -234,16 +240,27 @@ end
 local function standalone()
     return C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("TopTarget")
 end
-local function resetRow(row,active)
-    row.valid=active and (row.opts.icon or row.opts.counter) and enemy(row.key)
+local function resetRow(row,valid)
+    row.valid=valid and (row.opts.icon or row.opts.counter)
     row.total,row.fighting,row.partial=0,0,false
 end
 refresh=function()
     local kind=select(2,IsInInstance()) or "none"
-    local active=L.options.targeting[kind]==true
+    -- A retained focus must not keep the HUD or the group scan running.
+    -- Check the target even if only the focus display is enabled.
+    -- Edit mode uses the real selected player's plate, including friendly
+    -- players for positioning in town. Never synthesize a target or focus.
+    local active
+    if L.editMode then
+        active=check(UnitExists,"target") and check(UnitIsPlayer,"target")
+            and check(UnitIsDeadOrGhost,"target")==false
+    else
+        active=L.options.targeting[kind]==true and enemy("target")
+    end
+    host.hasEnemy=active
     local a,b=rows.target,rows.focus
     resetRow(a,active)
-    resetRow(b,active)
+    resetRow(b,not L.editMode and active and (b.opts.icon or b.opts.counter) and enemy("focus"))
     local grouped=false
     if a.valid or b.valid then grouped=scan(a,b) end
     local plate=render(a,grouped)
@@ -280,12 +297,15 @@ function L.updateTargeting(demo)
             if event=="UNIT_HEALTH" then
                 if not readable(unit) then return end
                 local row=rows[unit]
-                if not row or row.valid or not (row.opts.icon or row.opts.counter) or not enemy(unit) then return end
+                if not row or row.valid then return end
+                if unit=="focus" and (L.editMode or not host.hasEnemy or not (row.opts.icon or row.opts.counter)) then return end
+                if unit=="target" and host.hasEnemy then return end
+                if not L.editMode and not enemy(unit) then return end
             end
             if event=="DISPLAY_SIZE_CHANGED" or event=="UI_SCALE_CHANGED" then
                 L.updateTargeting()
             else
-                if event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_DISABLED" then
+                if event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_TARGET_CHANGED" then
                     rows.target.demo,rows.focus.demo=nil,nil
                 end
                 refresh()
@@ -305,10 +325,12 @@ function L.updateTargeting(demo)
     for _,row in pairs(rows) do
         local f,o=row.frame,L.options.targeting[row.key]
         row.opts=o
-        if not o.counter or o.locked then row.demo=nil
+        if L.editMode or not o.counter or o.locked then row.demo=nil
         elseif demo==row.key then row.demo=true end
-        if o.locked then stopDrag(f) end
-        f:EnableMouse(not o.locked)
+        if f.editing~=L.editMode and f.moving then stopDrag(f) end
+        f.editing=L.editMode
+        if o.locked and not L.editMode then stopDrag(f) end
+        f:EnableMouse(L.editMode or not o.locked)
         f:SetAlpha(o.opacity/100)
         if not f.moving then position(f,o) end
     end
@@ -324,7 +346,7 @@ local targetHelp={
     icon="Yellow means teammates are targeting this player. Red means the count reached your priority threshold.",
     untargeted="Show a white marker when no teammates are targeting this enemy.",
     solo="Allow the white marker when you’re alone. Requires White at zero.",
-    combat="Count only teammates who are in combat. You never count toward your own total.",
+    combat="Count only teammates in combat. You are always excluded.",
     counter="Show how many teammates are targeting this enemy. E means the count may be incomplete.",
     percent="Of the teammates targeting this player, show the percentage in combat.",
     locked="Prevent dragging this counter. Target and focus have separate positions.",
@@ -342,7 +364,7 @@ function L.targetSettings(x,w)
     local function toggle(t,k,label,X,y,width)
         local control=B(X,y,width,32,label..(t[k] and "  On" or "  Off"),function()
             t[k]=not t[k]
-            change(k=="counter" and t[k] and selected or nil)
+            change()
         end,t[k],14,targetHelp[k])
         if (k=="solo" or k=="untargeted") and not o.icon then U.unavailable(control,"Turn on Show marker first.")
         elseif k=="solo" and not o.untargeted then U.unavailable(control,"Turn on White at zero first.")
